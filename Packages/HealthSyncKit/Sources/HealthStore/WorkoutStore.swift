@@ -1,0 +1,39 @@
+import Core
+import Foundation
+
+/// One page of the Activities list, newest first.
+public struct WorkoutPage: Sendable {
+    public var workouts: [WorkoutSummary]
+    /// Pass back as `before` to load the next (older) page; `nil` when there are no more.
+    public var nextCursor: Date?
+
+    public init(workouts: [WorkoutSummary], nextCursor: Date?) {
+        self.workouts = workouts
+        self.nextCursor = nextCursor
+    }
+}
+
+/// Read access to Workouts in Apple Health. The live implementation is `HealthKitWorkoutStore`;
+/// tests and SwiftUI previews use `InMemoryWorkoutStore`.
+public protocol WorkoutStore: Sendable {
+    /// Asks the user for read access. Apple Health never reveals whether read access was granted,
+    /// so a denial looks like an empty store.
+    func requestReadAuthorization() async throws
+
+    /// Every Source App that has saved at least one Workout.
+    func sourceApps() async throws -> [SourceApp]
+
+    /// Workouts that started strictly before `before` (or the newest, when `nil`), newest first.
+    func workouts(matching filter: WorkoutFilter, before: Date?, limit: Int) async throws -> WorkoutPage
+
+    /// The Measurements recorded for a Workout. Kinds with no data are left out.
+    func measurements(for workoutID: UUID) async throws -> [MeasurementSeries]
+
+    /// The Workout's route, or an empty array for workouts without one.
+    func route(for workoutID: UUID) async throws -> [RoutePoint]
+
+    func unitPreferences() async throws -> UnitPreferences
+
+    /// Yields whenever Workouts are added or deleted in Apple Health.
+    func changes() -> AsyncStream<Void>
+}
