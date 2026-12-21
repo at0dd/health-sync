@@ -12,4 +12,5 @@ Garmin's Business API needs an approval meant for companies. The unofficial logi
 - It's pull only, and the rate limits are unpublished.
 - Keys expire after at most one year, so the app warns before expiry.
 - Garmin says the Personal API is "not intended for commercial applications serving multiple end users". This needs revisiting before App Store release.
-- Unverified: whether its FIT files contain full power and cadence data. It gets checked during M1.
+- Checked on 2026-12-21 with `Tools/GarminCheck` against two Edge 1050 rides, one outdoor and one indoor. `GET /download-service/files/activity/{id}` returns a ZIP containing the Edge's FIT file. Records are every second, with power, cadence, heart rate and temperature; the outdoor ride also has speed, GPS and altitude. Record averages match the activity list's `avgPower` to within 2 W.
+- Tokens are JWTs that last about 24 hours (read from the `exp` claim); there's no refresh token, so the app exchanges the key again.
