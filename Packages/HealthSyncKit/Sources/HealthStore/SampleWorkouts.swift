@@ -2,6 +2,7 @@ import Core
 import Foundation
 
 /// Generated, deterministic sample Workouts for tests and SwiftUI previews.
+/// Like Apple Health, elevation is only in the route, not in the Measurements.
 /// No real activity data is ever committed to the repo; this is the only sample data.
 public struct SampleWorkouts: Sendable {
     public var workouts: [WorkoutSummary]
@@ -59,10 +60,6 @@ public struct SampleWorkouts: Sendable {
                 let speed = series(.speed, times, base: 8.5, swing: 2, rng: &rng)
                 let distance = speed.samples.reduce(0) { $0 + $1.value * interval }
                 let route = indoor ? [] : loop(times, radiusMeters: distance / (2 * .pi), rng: &rng)
-                let altitude = indoor ? nil : MeasurementSeries(
-                    kind: .altitude,
-                    samples: route.compactMap { point in point.altitudeMeters.map { MeasurementSample(date: point.date, value: $0) } }
-                )
                 let summary = WorkoutSummary(
                     id: id, kind: .cycling, typeName: indoor ? "Indoor Cycling" : "Cycling",
                     start: start, end: end, isIndoor: indoor,
@@ -72,7 +69,7 @@ public struct SampleWorkouts: Sendable {
                     averagePowerWatts: power.average, maximumPowerWatts: power.maximum,
                     averageCadence: cadence.average
                 )
-                return Output(summary: summary, measurements: [heartRate, power, cadence, speed] + [altitude].compactMap { $0 }, route: route)
+                return Output(summary: summary, measurements: [heartRate, power, cadence, speed], route: route)
 
             case .run:
                 let speed = series(.speed, times, base: 3.2, swing: 0.4, rng: &rng)
@@ -88,7 +85,7 @@ public struct SampleWorkouts: Sendable {
 
             case .strength:
                 let summary = WorkoutSummary(
-                    id: id, kind: .strength, typeName: "Traditional Strength Training", start: start, end: end,
+                    id: id, kind: .strength, typeName: "Strength Training", start: start, end: end,
                     isIndoor: true, source: SampleWorkouts.appleWatch,
                     activeEnergyKilocalories: duration / 60 * 6,
                     averageHeartRate: heartRate.average, maximumHeartRate: heartRate.maximum

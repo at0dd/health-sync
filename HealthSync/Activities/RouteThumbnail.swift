@@ -6,6 +6,7 @@ import UIKit
 /// A small route map for a list row, or the activity type's symbol when there's no route.
 struct RouteThumbnail: View {
     let workout: WorkoutSummary
+    let size: CGFloat
     @Environment(ActivitiesModel.self) private var model
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.displayScale) private var displayScale
@@ -14,75 +15,121 @@ struct RouteThumbnail: View {
 
     var body: some View {
         ZStack {
-            Rectangle().fill(.fill.tertiary)
+            Rectangle().fill(workout.kind.color.opacity(0.15))
             if let image {
                 Image(uiImage: image).resizable().scaledToFill()
             } else if hasNoRoute || workout.isIndoor {
                 Image(systemName: workout.kind.symbolName)
-                    .font(.title)
-                    .foregroundStyle(.tint)
+                    .font(.title2)
+                    .foregroundStyle(workout.kind.color)
             }
         }
+        .frame(width: size, height: size)
         .task(id: "\(workout.id)-\(colorScheme)") {
             guard !workout.isIndoor else { return }
-            let key = RouteThumbnailCache.Key(workoutID: workout.id, dark: colorScheme == .dark, scale: displayScale)
-            image = await RouteThumbnailCache.shared.image(for: key, size: CGSize(width: 72, height: 72)) {
-                try await model.store.route(for: workout.id)
+            let key = RouteThumbnailCache.Key(
+                workoutID: workout.id, kind: workout.kind, dark: colorScheme == .dark, scale: displayScale, size: size
+            )
+            let store = model.store
+            let workoutID = workout.id
+            let result = await RouteThumbnailCache.shared.image(for: key) {
+                try await store.route(for: workoutID)
             }
-            hasNoRoute = image == nil
+            // The row may have scrolled away while the thumbnail was drawn.
+            guard !Task.isCancelled else { return }
+            image = result
+            hasNoRoute = result == nil
         }
     }
 }
 
 /// Draws route thumbnails with MapKit and keeps them in the Caches directory, which iOS may clear at any time.
-@MainActor
-final class RouteThumbnailCache {
+/// Runs off the main thread, and draws at most a few at once so fast scrolling doesn't queue up dozens of map snapshots.
+actor RouteThumbnailCache {
     static let shared = RouteThumbnailCache()
 
-    struct Key: Hashable {
+    nonisolated struct Key: Hashable, Sendable {
         var workoutID: UUID
+        /// The route is drawn in the activity type's colour.
+        var kind: ActivityKind
         var dark: Bool
         var scale: CGFloat
+        var size: CGFloat
 
-        var fileName: String { "\(workoutID.uuidString)-\(dark ? "dark" : "light")@\(Int(scale))x.png" }
+        var fileName: String {
+            "\(workoutID.uuidString)-\(kind.rawValue)-\(dark ? "dark" : "light")-\(Int(size))@\(Int(scale))x.png"
+        }
     }
 
     private var memory: [Key: UIImage] = [:]
     /// Workouts known to have no route, so their route isn't queried again this session.
     private var routeless: Set<UUID> = []
+    private var activeRenders = 0
+    private var waiting: [CheckedContinuation<Void, Never>] = []
+    private static let maxConcurrentRenders = 3
+    /// Plenty for a 56-point square; full routes can have thousands of points.
+    private static let maxThumbnailPoints = 150
+
     private let directory: URL = {
         let url = URL.cachesDirectory.appending(path: "RouteThumbnails", directoryHint: .isDirectory)
         try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         return url
     }()
 
-    func image(for key: Key, size: CGSize, loadRoute: () async throws -> [RoutePoint]) async -> UIImage? {
+    func image(for key: Key, loadRoute: @Sendable () async throws -> [RoutePoint]) async -> UIImage? {
         if let image = memory[key] { return image }
         if routeless.contains(key.workoutID) { return nil }
 
         let file = directory.appending(path: key.fileName)
-        if let data = try? Data(contentsOf: file), let image = UIImage(data: data, scale: key.scale) {
+        if let data = try? Data(contentsOf: file),
+           let image = await UIImage(data: data, scale: key.scale)?.byPreparingForDisplay() {
             memory[key] = image
             return image
         }
+
+        await acquireRenderSlot()
+        defer { releaseRenderSlot() }
+        // Skip the work if the row scrolled away while waiting for a slot.
+        guard !Task.isCancelled else { return nil }
 
         guard let route = try? await loadRoute(), route.count > 1 else {
             routeless.insert(key.workoutID)
             return nil
         }
-        guard let image = try? await Self.render(route: route, size: size, key: key) else { return nil }
+        let coordinates = route
+            .downsampled(to: Self.maxThumbnailPoints)
+            .map { CLLocationCoordinate2D(latitude: $0.latitude, longitude: $0.longitude) }
+        let color = await MainActor.run { UIColor(key.kind.color) }
+        guard let rendered = try? await Self.render(coordinates: coordinates, key: key, color: color),
+              let image = await rendered.byPreparingForDisplay() else { return nil }
         memory[key] = image
-        try? image.pngData()?.write(to: file, options: .atomic)
+        try? rendered.pngData()?.write(to: file, options: .atomic)
         return image
     }
 
-    private static func render(route: [RoutePoint], size: CGSize, key: Key) async throws -> UIImage {
-        let coordinates = route.map { CLLocationCoordinate2D(latitude: $0.latitude, longitude: $0.longitude) }
+    private func acquireRenderSlot() async {
+        if activeRenders < Self.maxConcurrentRenders {
+            activeRenders += 1
+            return
+        }
+        await withCheckedContinuation { waiting.append($0) }
+    }
+
+    private func releaseRenderSlot() {
+        if waiting.isEmpty {
+            activeRenders -= 1
+        } else {
+            // Hand the slot straight to the next waiter.
+            waiting.removeFirst().resume()
+        }
+    }
+
+    private static func render(coordinates: [CLLocationCoordinate2D], key: Key, color: UIColor) async throws -> UIImage {
+        let size = CGSize(width: key.size, height: key.size)
         let polyline = MKPolyline(coordinates: coordinates, count: coordinates.count)
 
         let options = MKMapSnapshotter.Options()
-        let padding = UIEdgeInsets(top: 10, left: 10, bottom: 10, right: 10)
-        options.mapRect = MKMapView.fitting(polyline.boundingMapRect, size: size, padding: padding)
+        options.mapRect = fitting(polyline.boundingMapRect, size: size, padding: 8)
         options.size = size
         options.scale = key.scale
         options.pointOfInterestFilter = .excludingAll
@@ -91,7 +138,7 @@ final class RouteThumbnailCache {
         let snapshot = try await MKMapSnapshotter(options: options).start()
         let format = UIGraphicsImageRendererFormat()
         format.scale = key.scale
-        return UIGraphicsImageRenderer(size: size, format: format).image { context in
+        return UIGraphicsImageRenderer(size: size, format: format).image { _ in
             snapshot.image.draw(at: .zero)
             let path = UIBezierPath()
             for (index, coordinate) in coordinates.enumerated() {
@@ -101,17 +148,15 @@ final class RouteThumbnailCache {
             path.lineWidth = 2.5
             path.lineJoinStyle = .round
             path.lineCapStyle = .round
-            UIColor.systemOrange.setStroke()
+            color.setStroke()
             path.stroke()
         }
     }
-}
 
-private extension MKMapView {
-    /// The map rect that shows `rect` in a view of `size` with `padding`, without creating a map view.
-    static func fitting(_ rect: MKMapRect, size: CGSize, padding: UIEdgeInsets) -> MKMapRect {
-        let usableWidth = max(size.width - padding.left - padding.right, 1)
-        let usableHeight = max(size.height - padding.top - padding.bottom, 1)
+    /// The map rect that shows `rect` in a square of `size` with `padding` on each side.
+    private static func fitting(_ rect: MKMapRect, size: CGSize, padding: CGFloat) -> MKMapRect {
+        let usableWidth = max(size.width - 2 * padding, 1)
+        let usableHeight = max(size.height - 2 * padding, 1)
         let pointsPerMapPoint = min(usableWidth / max(rect.width, 1), usableHeight / max(rect.height, 1))
         let width = size.width / pointsPerMapPoint
         let height = size.height / pointsPerMapPoint

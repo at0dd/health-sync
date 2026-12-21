@@ -59,17 +59,7 @@ public struct MeasurementSeries: Codable, Sendable, Hashable {
 
     /// The sample nearest to `date`, used when the user drags across a chart.
     public func sample(nearest date: Date) -> MeasurementSample? {
-        guard !samples.isEmpty else { return nil }
-        // Binary search for the first sample at or after `date`.
-        var low = 0, high = samples.count
-        while low < high {
-            let mid = (low + high) / 2
-            if samples[mid].date < date { low = mid + 1 } else { high = mid }
-        }
-        let candidates = [low - 1, low].filter { samples.indices.contains($0) }
-        return candidates
-            .map { samples[$0] }
-            .min { abs($0.date.timeIntervalSince(date)) < abs($1.date.timeIntervalSince(date)) }
+        samples.nearest(to: date)
     }
 }
 

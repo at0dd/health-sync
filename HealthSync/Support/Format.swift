@@ -24,3 +24,20 @@ enum Format {
         return "\(display.formatted(.number.precision(.fractionLength(digits)))) \(units.displayUnitSymbol(for: kind))"
     }
 }
+
+extension Format {
+    /// "Today", "Yesterday" or the weekday for the past week; otherwise a short date,
+    /// with the year only when it isn't this year.
+    static func relativeDay(_ date: Date, now: Date = .now, calendar: Calendar = .current) -> String {
+        if calendar.isDateInToday(date) { return String(localized: "Today") }
+        if calendar.isDateInYesterday(date) { return String(localized: "Yesterday") }
+        let startOfToday = calendar.startOfDay(for: now)
+        if let weekAgo = calendar.date(byAdding: .day, value: -6, to: startOfToday), date >= weekAgo, date < now {
+            return date.formatted(.dateTime.weekday(.wide))
+        }
+        if calendar.isDate(date, equalTo: now, toGranularity: .year) {
+            return date.formatted(.dateTime.month(.abbreviated).day())
+        }
+        return date.formatted(.dateTime.month(.abbreviated).day().year())
+    }
+}

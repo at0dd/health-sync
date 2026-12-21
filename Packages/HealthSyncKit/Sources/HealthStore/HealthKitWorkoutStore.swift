@@ -69,21 +69,24 @@ public final class HealthKitWorkoutStore: WorkoutStore {
 
     public func measurements(for workoutID: UUID) async throws -> [MeasurementSeries] {
         guard let workout = try await workout(id: workoutID) else { return [] }
-        var series: [MeasurementSeries] = []
-        for (kind, types) in Self.measurementTypes.sorted(by: { $0.key.rawValue < $1.key.rawValue }) {
-            // Use the first type with data, e.g. cycling power before running power.
-            for type in types {
-                let samples = try await samples(of: type, during: workout)
-                if !samples.isEmpty {
-                    series.append(MeasurementSeries(kind: kind, samples: samples))
-                    break
+        // Each kind is a separate Apple Health query; run them in parallel.
+        return try await withThrowingTaskGroup(of: MeasurementSeries?.self) { group in
+            for (kind, types) in Self.measurementTypes {
+                group.addTask {
+                    // Use the first type with data, e.g. cycling power before running power.
+                    for type in types {
+                        let samples = try await self.samples(of: type, during: workout)
+                        if !samples.isEmpty { return MeasurementSeries(kind: kind, samples: samples) }
+                    }
+                    return nil
                 }
             }
+            var series: [MeasurementSeries] = []
+            for try await result in group {
+                if let result { series.append(result) }
+            }
+            return series
         }
-        let route = try await route(of: workout)
-        let altitude = route.compactMap { point in point.altitudeMeters.map { MeasurementSample(date: point.date, value: $0) } }
-        if !altitude.isEmpty { series.append(MeasurementSeries(kind: .altitude, samples: altitude)) }
-        return series
     }
 
     public func route(for workoutID: UUID) async throws -> [RoutePoint] {

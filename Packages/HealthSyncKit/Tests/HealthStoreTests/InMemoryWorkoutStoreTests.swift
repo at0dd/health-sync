@@ -41,8 +41,10 @@ import Testing
         let ride = try #require(sample.workouts.first { $0.kind == .cycling && !$0.isIndoor })
 
         let measurements = try await store.measurements(for: ride.id)
-        #expect(Set(measurements.map(\.kind)).isSuperset(of: [.heartRate, .power, .cadence, .speed, .altitude]))
-        #expect(try await !store.route(for: ride.id).isEmpty)
+        #expect(Set(measurements.map(\.kind)).isSuperset(of: [.heartRate, .power, .cadence, .speed]))
+        let route = try await store.route(for: ride.id)
+        #expect(!route.isEmpty)
+        #expect(MeasurementSeries.altitude(from: route) != nil)
     }
 
     @Test func notifiesOnChange() async throws {

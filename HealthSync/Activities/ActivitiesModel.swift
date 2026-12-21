@@ -13,10 +13,17 @@ final class ActivitiesModel {
     private(set) var isLoading = false
     private(set) var hasMore = true
     private(set) var errorMessage: String?
+    /// False until the first load finishes, so the list shows placeholders instead of "No Workouts".
+    private(set) var hasLoaded = false
 
     var filter = WorkoutFilter.all {
         didSet { if filter != oldValue { Task { await reload() } } }
     }
+
+    /// The reload in progress, so overlapping requests (launch, Apple Health change
+    /// notifications, filter changes) share one query instead of running several.
+    private var reloadTask: Task<Void, Never>?
+    private var reloadAgain = false
 
     private var nextCursor: Date?
     private var observing = false
@@ -47,6 +54,23 @@ final class ActivitiesModel {
     }
 
     func reload() async {
+        if let reloadTask {
+            // Something changed mid-reload: run once more afterwards to pick it up.
+            reloadAgain = true
+            await reloadTask.value
+            return
+        }
+        let task = Task { await performReload() }
+        reloadTask = task
+        await task.value
+        reloadTask = nil
+        if reloadAgain {
+            reloadAgain = false
+            await reload()
+        }
+    }
+
+    private func performReload() async {
         do {
             async let units = store.unitPreferences()
             async let sources = store.sourceApps()
@@ -60,6 +84,7 @@ final class ActivitiesModel {
         } catch {
             errorMessage = error.localizedDescription
         }
+        hasLoaded = true
     }
 
     /// Loads the next (older) page when the user scrolls near the end.

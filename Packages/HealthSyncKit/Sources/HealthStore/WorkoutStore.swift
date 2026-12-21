@@ -26,7 +26,9 @@ public protocol WorkoutStore: Sendable {
     /// Workouts that started strictly before `before` (or the newest, when `nil`), newest first.
     func workouts(matching filter: WorkoutFilter, before: Date?, limit: Int) async throws -> WorkoutPage
 
-    /// The Measurements recorded for a Workout. Kinds with no data are left out.
+    /// The Measurements recorded for a Workout, in no particular order. Kinds with no data are left out.
+    /// Apple Health stores elevation only in the route, so `.altitude` may be missing here even when
+    /// `route(for:)` has altitudes: use `MeasurementSeries.altitude(from:)` for that.
     func measurements(for workoutID: UUID) async throws -> [MeasurementSeries]
 
     /// The Workout's route, or an empty array for workouts without one.
