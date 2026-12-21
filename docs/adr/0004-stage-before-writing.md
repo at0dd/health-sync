@@ -1,0 +1,3 @@
+# Imports go through device-only Staging before being written to Apple Health
+
+Imports download into a device-only Staging area, are converted to one shared Activity format, and are shown in a Preview. Only after the user approves are they written to Apple Health. We considered writing straight to Apple Health, since it's the source of truth. We chose Staging because the Preview and Merging both need every source's data before anything is written, Apple Health Workouts are hard to undo, and Apple Health can't be read or written while the phone is locked. Staging is excluded from iCloud and backups, and each item is deleted once written, so Apple Health remains the only lasting copy.

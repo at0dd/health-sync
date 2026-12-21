@@ -1,0 +1,69 @@
+import Foundation
+
+/// The Source App that saved a Workout into Apple Health.
+public struct SourceApp: Codable, Sendable, Hashable, Identifiable {
+    public var bundleIdentifier: String
+    public var name: String
+
+    public var id: String { bundleIdentifier }
+
+    public init(bundleIdentifier: String, name: String) {
+        self.bundleIdentifier = bundleIdentifier
+        self.name = name
+    }
+}
+
+/// A Workout's Summary: headline figures without its Measurements.
+/// Values are stored in SI-style base units (metres, seconds, kilocalories, bpm, watts, rpm);
+/// conversion to the user's preferred units happens only for display.
+public struct WorkoutSummary: Codable, Sendable, Hashable, Identifiable {
+    public var id: UUID
+    public var kind: ActivityKind
+    /// Human-readable name of the exact activity type, e.g. "Indoor Cycling".
+    public var typeName: String
+    public var start: Date
+    public var end: Date
+    public var isIndoor: Bool
+    public var source: SourceApp
+    public var distanceMeters: Double?
+    public var activeEnergyKilocalories: Double?
+    public var averageHeartRate: Double?
+    public var maximumHeartRate: Double?
+    public var averagePowerWatts: Double?
+    public var maximumPowerWatts: Double?
+    public var averageCadence: Double?
+
+    public init(
+        id: UUID,
+        kind: ActivityKind,
+        typeName: String,
+        start: Date,
+        end: Date,
+        isIndoor: Bool = false,
+        source: SourceApp,
+        distanceMeters: Double? = nil,
+        activeEnergyKilocalories: Double? = nil,
+        averageHeartRate: Double? = nil,
+        maximumHeartRate: Double? = nil,
+        averagePowerWatts: Double? = nil,
+        maximumPowerWatts: Double? = nil,
+        averageCadence: Double? = nil
+    ) {
+        self.id = id
+        self.kind = kind
+        self.typeName = typeName
+        self.start = start
+        self.end = end
+        self.isIndoor = isIndoor
+        self.source = source
+        self.distanceMeters = distanceMeters
+        self.activeEnergyKilocalories = activeEnergyKilocalories
+        self.averageHeartRate = averageHeartRate
+        self.maximumHeartRate = maximumHeartRate
+        self.averagePowerWatts = averagePowerWatts
+        self.maximumPowerWatts = maximumPowerWatts
+        self.averageCadence = averageCadence
+    }
+
+    public var duration: TimeInterval { end.timeIntervalSince(start) }
+}
