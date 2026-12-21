@@ -34,7 +34,7 @@ There is no server. The app calls the Garmin and Strava APIs directly, and only 
   - Activities are listed with `GET /activitylist-service/activities/search/activities` and downloaded with `GET /download-service/files/activity/{id}`, which returns a ZIP containing the FIT file.
   - The API is pull only (no webhooks) and its rate limits are unpublished.
 - The connection sits behind a Garmin source interface, so the unofficial login or the Business API can be added later.
-- **Risk still open:** whether the Personal API's FIT files contain full power and cadence data. It gets checked during M1.
+- **Checked:** the Personal API returns the Edge 1050's FIT file with power, cadence, heart rate, speed, GPS and altitude recorded every second (see ADR 0002).
 - The user turns off Garmin Connect's own sync to Apple Health workouts and to Strava. HealthSync takes over both.
 - An optional setting, off by default, treats new data saved by Garmin Connect in Apple Health as a "Garmin just synced" signal. It's useful for watch users, not for Edge users.
 
@@ -125,7 +125,7 @@ A normal Xcode project whose file list mirrors the folders on disk, plus local S
 
 1. **M1: Apple Health viewer.**
    - Activities list (paged, live updates), filters, detail screen, route thumbnails and setup flow.
-   - Alongside it, a throwaway Mac command-line check that Garmin Personal API FIT files contain the Edge 1050's power and cadence.
+   - Alongside it, a throwaway Mac command-line check (`Tools/GarminCheck`) that Garmin Personal API FIT files contain the Edge 1050's power and cadence. Done: they do.
 2. **M2: Garmin Import and viewing.** Summary index, Staging, Previews, Duplicate Groups, Merge, Cleanup Checklist and name search.
 3. **M3: Strava Import and viewing.**
 4. **M4: Syncing.** Auto-Sync and Upload to Strava.
