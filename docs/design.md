@@ -37,6 +37,11 @@ There is no server. The app calls the Garmin and Strava APIs directly, and only 
 - **Checked:** the Personal API returns the Edge 1050's FIT file with power, cadence, heart rate, speed, GPS and altitude recorded every second (see ADR 0002).
 - The user turns off Garmin Connect's own sync to Apple Health workouts and to Strava. HealthSync takes over both.
 - An optional setting, off by default, treats new data saved by Garmin Connect in Apple Health as a "Garmin just synced" signal. It's useful for watch users, not for Edge users.
+- **Key expiry** (decided 2026-12-21):
+  - Garmin doesn't reveal a key's expiry date: neither the key nor the access token includes it. So when pasting a key, the user picks its expiry date with a date picker. It starts at one year from today and only accepts future dates.
+  - **Reminders** are local notifications, which work without a paid developer account. The user chooses the lead time in Settings: 1 day, 3 days, 1 week (default) or 2 weeks before. A final reminder comes the day before. Notification permission is requested when a key is added, not at first launch. If it's declined, the in-app warning still shows.
+  - **Where it shows:** Settings › Garmin shows "Key expires 14 Jan 2027 (in 24 days)". Inside the reminder window, the Sync tab shows a warning with "Replace Key". Replacing a key reschedules the reminders.
+  - **If Garmin rejects the key** (an authorisation error), the app marks it expired or revoked and pauses everything that needs Garmin. It sends one notification, "Garmin key expired — tap to replace", and doesn't retry until a new key is entered.
 
 ### Strava
 
