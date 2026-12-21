@@ -95,7 +95,7 @@ Three tabs in a Liquid Glass tab bar:
   - A combined list with one row per Activity. Each row shows a route thumbnail (or a type icon for indoor activities) and an icon for each Service.
   - Filter chips for Service, Source App, activity type, sync status (missing from Health or Strava, possible duplicate, merged) and date range. Name search arrives in M2.
   - **Detail screen:** summary, route map, and charts you can drag across for each Measurement present.
-- **Sync:** Auto-Sync status and last run, the three Import and Upload actions, the queue, Duplicate Groups waiting for review, and the Cleanup Checklist.
+- **Transfers:** Auto-Sync status and last run, the three Import and Upload actions, the queue, Duplicate Groups waiting for review, and the Cleanup Checklist. Buttons say what they do, e.g. **Import to Apple Health**, never just "Sync".
 - **Settings:** connections (Apple Health; Garmin key and its expiry date; Strava), Auto-Sync options, the Garmin-signal setting and Merge Priority.
 
 Units follow Apple Health's preferred units.
@@ -131,6 +131,10 @@ A normal Xcode project whose file list mirrors the folders on disk, plus local S
 1. **M1: Apple Health viewer.**
    - Activities list (paged, live updates), filters, detail screen, route thumbnails and setup flow.
    - Alongside it, a throwaway Mac command-line check (`Tools/GarminCheck`) that Garmin Personal API FIT files contain the Edge 1050's power and cadence. Done: they do.
-2. **M2: Garmin Import and viewing.** Summary index, Staging, Previews, Duplicate Groups, Merge, Cleanup Checklist and name search.
+2. **M2: Garmin Import and viewing**, as four pull requests (agreed 2026-12-21):
+   1. **Garmin connection:** Settings › Garmin key sheet (hidden key field, expiry date, link to Garmin's token page, Test & Save to the Keychain, instructions for turning off Garmin Connect's Apple Health workout sync), expiry reminders, and handling a rejected key.
+   2. **Garmin in the list:** Refresh into a device-only Summary index (90 days at first, older as you scroll, new on launch and pull-to-refresh). Duplicate Groups shown as one row, matched by Garmin activity ID if Garmin Connect's workouts carry it. Name search. A Garmin-only Activity's detail screen downloads its FIT file temporarily. Every type is shown; only cycling can be imported. A warning appears if Garmin Connect still writes workouts to Apple Health.
+   3. **Import without duplicates:** Transfers › Import from Garmin › range (30 days, 90 days, this year, all time, custom) › Preview (New with toggles, Duplicates, Skipped with reasons) › Import. FIT → Workout with heart rate, power, cadence, speed, distance, active energy, route with altitude, indoor flag and sync identifier; the Garmin name stays local. Runs while the app is open and resumes on the next launch. At most one Garmin request per second, with backoff when rate-limited. Write permission is asked before the first Import.
+   4. **Duplicates and Merge:** merges pre-filled from the Merge Priority, so the Preview is the confirmation. The merge screen has one row per Measurement with a source menu. The Cleanup Checklist ticks items off automatically when they're deleted in Health.
 3. **M3: Strava Import and viewing.**
 4. **M4: Syncing.** Auto-Sync and Upload to Strava.
