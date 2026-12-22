@@ -27,7 +27,8 @@ struct SampleStravaService: StravaActivityService {
                 maximumPowerWatts: ride.maximumPowerWatts, averageCadence: ride.averageCadence
             ))
             if let (fit, _, _) = garmin.recordings[ride.id] {
-                recordings[id] = StravaRecording(measurements: fit.measurements, route: fit.route)
+                recordings[id] = StravaRecording(measurements: fit.measurements, route: fit.route,
+                                                 activeEnergyKilocalories: ride.activeEnergyKilocalories)
             }
         }
         if let newest = sample.workouts.first {
@@ -48,7 +49,7 @@ struct SampleStravaService: StravaActivityService {
                 series(.power) { 236 + sin(Double($0) / 9) * 60 },
                 series(.cadence) { 91 + sin(Double($0) / 15) * 5 },
                 series(.speed) { 10.1 + sin(Double($0) / 25) * 1.5 },
-            ], route: [])
+            ], route: [], activeEnergyKilocalories: 612)
         }
         return SampleStravaService(activities: activities.sorted { $0.start > $1.start }, recordings: recordings)
     }

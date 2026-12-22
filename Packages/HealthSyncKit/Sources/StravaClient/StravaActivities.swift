@@ -6,19 +6,21 @@ import Foundation
 public protocol StravaActivityService: Sendable {
     /// Activities that started between `after` and `before`, `perPage` at a time.
     func activities(after: Date, before: Date, page: Int, perPage: Int) async throws -> [StravaActivity]
-    /// The Activity's per-second data, rebuilt into Measurements and a route. Strava's API doesn't
-    /// return original files.
+    /// The Activity's per-second data, rebuilt into Measurements and a route, plus its energy, which
+    /// only Strava's single-activity request includes. Strava's API doesn't return original files.
     func recording(of activity: StravaActivity) async throws -> StravaRecording
 }
 
-/// A Strava Activity's Measurements and route, from its streams.
+/// A Strava Activity's Measurements and route, from its streams, and its energy.
 public struct StravaRecording: Sendable, Hashable {
     public var measurements: [MeasurementSeries]
     public var route: [RoutePoint]
+    public var activeEnergyKilocalories: Double?
 
-    public init(measurements: [MeasurementSeries], route: [RoutePoint]) {
+    public init(measurements: [MeasurementSeries], route: [RoutePoint], activeEnergyKilocalories: Double? = nil) {
         self.measurements = measurements
         self.route = route
+        self.activeEnergyKilocalories = activeEnergyKilocalories
     }
 }
 
@@ -41,6 +43,7 @@ extension StravaActivityService {
 
 extension StravaClient: StravaActivityService {
     static let activitiesPath = "/api/v3/athlete/activities"
+    static func activityPath(_ id: Int64) -> String { "/api/v3/activities/\(id)" }
     static func streamsPath(_ id: Int64) -> String { "/api/v3/activities/\(id)/streams" }
     static let streamKeys = "time,latlng,altitude,heartrate,watts,cadence,velocity_smooth"
 
@@ -59,7 +62,11 @@ extension StravaClient: StravaActivityService {
             URLQueryItem(name: "keys", value: Self.streamKeys),
             URLQueryItem(name: "key_by_type", value: "true"),
         ])
-        return try Self.decodeRecording(data, start: activity.start)
+        var recording = try Self.decodeRecording(data, start: activity.start)
+        // The list leaves energy out; the Activity's own details have it.
+        let details = try await get(Self.activityPath(activity.id))
+        recording.activeEnergyKilocalories = try JSONDecoder().decode(ActivityDetails.self, from: details).energy
+        return recording
     }
 
     static func decodeActivities(_ data: Data) throws -> [StravaActivity] {
@@ -110,6 +117,14 @@ private struct ListedActivity: Decodable {
     }
 }
 
+/// The one field HealthSync reads from an Activity's own details.
+private struct ActivityDetails: Decodable {
+    var calories: Double?
+
+    /// Strava reports 0 when it has no figure.
+    var energy: Double? { calories.flatMap { $0 > 0 ? $0 : nil } }
+}
+
 /// Strava's streams, keyed by type. Each holds one value per `time` entry (seconds from the start);
 /// values can be missing where the device recorded nothing.
 private struct Streams: Decodable {
@@ -130,7 +145,9 @@ private struct Streams: Decodable {
             let samples = (stream?.data ?? []).enumerated().compactMap { index, value in
                 value.flatMap { value in date(index).map { MeasurementSample(date: $0, value: value) } }
             }
-            return samples.isEmpty ? nil : MeasurementSeries(kind: kind, samples: samples)
+            // Strava sends speed as zeros throughout for an activity without GPS: that's no Measurement.
+            guard samples.contains(where: { $0.value != 0 }) else { return nil }
+            return MeasurementSeries(kind: kind, samples: samples)
         }
         let measurements = [
             series(.heartRate, heartrate), series(.power, watts), series(.cadence, cadence),

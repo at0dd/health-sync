@@ -11,7 +11,9 @@ extension ActivitiesModel {
             return RecordData(summary: activity.summary, measurements: recording.measurements, route: recording.route)
         case .strava(let activity):
             let recording = try await stravaRecording(for: activity)
-            return RecordData(summary: activity.summary, measurements: recording.measurements, route: recording.route)
+            var summary = activity.summary
+            summary.activeEnergyKilocalories = recording.activeEnergyKilocalories
+            return RecordData(summary: summary, measurements: recording.measurements, route: recording.route)
         case .workout(let workout):
             async let measurements = store.measurements(for: workout.id)
             async let route = store.route(for: workout.id)

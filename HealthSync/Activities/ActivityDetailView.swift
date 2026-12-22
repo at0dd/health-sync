@@ -48,9 +48,9 @@ struct ActivityDetailView: View {
                     .clipShape(.rect(cornerRadius: 20))
                 }
                 if isComparing {
-                    ComparisonTable(records: shown, color: color, units: model.units)
+                    ComparisonTable(records: shown, summary: summary, color: color, units: model.units)
                 } else {
-                    SummaryGrid(workout: current.summary, units: model.units)
+                    SummaryGrid(workout: records.first.map(summary) ?? current.summary, units: model.units)
                 }
                 charts
                 loadingState
@@ -72,6 +72,11 @@ struct ActivityDetailView: View {
         #endif
     }
 
+    /// A record's Summary, with what loading added (a Strava Activity's energy, from its own request).
+    private func summary(_ record: ActivityRecord) -> WorkoutSummary {
+        loaded[record.id]?.summary ?? record.summary
+    }
+
     /// Loads every record not yet loaded, in parallel. Records keep their content when the group changes.
     private func loadRecords() async {
         failures = [:]
@@ -81,7 +86,7 @@ struct ActivityDetailView: View {
                 group.addTask {
                     do {
                         let data = try await model.recordData(record)
-                        return (record.id, .success(await DetailContent.make(series: data.measurements, route: data.route)))
+                        return (record.id, .success(await DetailContent.make(summary: data.summary, series: data.measurements, route: data.route)))
                     } catch {
                         return (record.id, .failure(error))
                     }
@@ -310,19 +315,14 @@ private struct ComparisonChart: View {
 /// The records' Summaries side by side: one column each, a row per figure any of them has.
 private struct ComparisonTable: View {
     let records: [ActivityRecord]
+    let summary: (ActivityRecord) -> WorkoutSummary
     let color: (ActivityRecord) -> Color
     let units: UnitPreferences
 
     private struct Row: Identifiable {
         var id: String { title }
         var title: String
-        /// Why a record can't have this figure at all, shown as a note under the table.
-        var unavailable: (ActivityRecord) -> String? = { _ in nil }
         var value: (WorkoutSummary) -> String?
-    }
-
-    private static func stravaHasNoEnergy(_ record: ActivityRecord) -> String? {
-        if case .strava = record { "Strava's activity list doesn't include energy." } else { nil }
     }
 
     private var rows: [Row] {
@@ -331,7 +331,7 @@ private struct ComparisonTable: View {
             Row(title: "Duration") { Format.duration($0.duration) },
             Row(title: "Distance") { s in s.distanceMeters.flatMap { $0 > 0 ? Format.distance(meters: $0, units: units) : nil } },
             Row(title: "Avg Speed") { s in s.distanceMeters.flatMap { $0 > 0 && s.duration > 0 ? Format.speed(metersPerSecond: $0 / s.duration, units: units) : nil } },
-            Row(title: "Energy", unavailable: Self.stravaHasNoEnergy) { $0.activeEnergyKilocalories.map { Format.energy(kilocalories: $0, units: units) } },
+            Row(title: "Energy") { $0.activeEnergyKilocalories.map { Format.energy(kilocalories: $0, units: units) } },
             Row(title: "Avg Heart Rate") { $0.averageHeartRate.map { "\(Int($0.rounded())) bpm" } },
             Row(title: "Max Heart Rate") { $0.maximumHeartRate.map { "\(Int($0.rounded())) bpm" } },
             Row(title: "Avg Power") { $0.averagePowerWatts.map { "\(Int($0.rounded())) W" } },
@@ -341,41 +341,31 @@ private struct ComparisonTable: View {
     }
 
     var body: some View {
-        let visible = rows.filter { row in records.contains { row.value($0.summary) != nil } }
-        let notes = visible.flatMap { row in
-            records.filter { row.value($0.summary) == nil }.compactMap(row.unavailable)
-        }.uniqued()
-        VStack(alignment: .leading, spacing: 10) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 10) {
-                    GridRow {
-                        Color.clear.gridCellUnsizedAxes([.horizontal, .vertical])
-                        ForEach(records) { record in
-                            Text(RecordStyle.label(record))
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(color(record))
-                        }
+        let visible = rows.filter { row in records.contains { row.value(summary($0)) != nil } }
+        ScrollView(.horizontal, showsIndicators: false) {
+            Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 10) {
+                GridRow {
+                    Color.clear.gridCellUnsizedAxes([.horizontal, .vertical])
+                    ForEach(records) { record in
+                        Text(RecordStyle.label(record))
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(color(record))
                     }
-                    Divider()
-                    ForEach(visible) { row in
-                        GridRow {
-                            Text(row.title)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                            ForEach(records) { record in
-                                let value = row.value(record.summary)
-                                Text(value ?? (row.unavailable(record) == nil ? "—" : "N/A"))
-                                    .font(.subheadline.monospacedDigit())
-                                    .foregroundStyle(value == nil ? .tertiary : .primary)
-                            }
+                }
+                Divider()
+                ForEach(visible) { row in
+                    GridRow {
+                        Text(row.title)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        ForEach(records) { record in
+                            let value = row.value(summary(record))
+                            Text(value ?? "—")
+                                .font(.subheadline.monospacedDigit())
+                                .foregroundStyle(value == nil ? .tertiary : .primary)
                         }
                     }
                 }
-            }
-            ForEach(notes, id: \.self) { note in
-                Text("N/A: \(note)")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
             }
         }
     }
@@ -384,6 +374,7 @@ private struct ComparisonTable: View {
 /// Everything the detail screen draws, prepared once off the main thread so that
 /// scrolling and dragging across charts only redraw, never recompute.
 nonisolated private struct DetailContent: Sendable {
+    var summary: WorkoutSummary
     var route: [RoutePoint]
     var mapCoordinates: [CLLocationCoordinate2D]
     var mapBounds: MKMapRect
@@ -394,14 +385,14 @@ nonisolated private struct DetailContent: Sendable {
     static let maxMapPoints = 1_000
 
     @concurrent
-    static func load(_ workoutID: UUID, from store: any WorkoutStore) async -> DetailContent {
-        async let measurements = store.measurements(for: workoutID)
-        async let route = store.route(for: workoutID)
-        return await make(series: (try? await measurements) ?? [], route: (try? await route) ?? [])
+    static func load(_ workout: WorkoutSummary, from store: any WorkoutStore) async -> DetailContent {
+        async let measurements = store.measurements(for: workout.id)
+        async let route = store.route(for: workout.id)
+        return await make(summary: workout, series: (try? await measurements) ?? [], route: (try? await route) ?? [])
     }
 
     @concurrent
-    static func make(series: [MeasurementSeries], route loadedRoute: [RoutePoint]) async -> DetailContent {
+    static func make(summary: WorkoutSummary, series: [MeasurementSeries], route loadedRoute: [RoutePoint]) async -> DetailContent {
         var series = series
         if !series.contains(where: { $0.kind == .altitude }), let altitude = MeasurementSeries.altitude(from: loadedRoute) {
             series.append(altitude)
@@ -412,11 +403,13 @@ nonisolated private struct DetailContent: Sendable {
             .map { CLLocationCoordinate2D(latitude: $0.latitude, longitude: $0.longitude) }
         let bounds = MKPolyline(coordinates: coordinates, count: coordinates.count).boundingMapRect
         let charts = series
-            .filter { !$0.isEmpty }
+            // A Measurement that's zero throughout, like the speed Strava sends for an activity without GPS, says nothing.
+            .filter { series in series.samples.contains { $0.value != 0 } }
             .sorted { $0.kind.sortOrder < $1.kind.sortOrder }
             .map { ChartData(series: $0, points: $0.averaged(to: maxChartPoints)) }
 
         return DetailContent(
+            summary: summary,
             route: loadedRoute,
             mapCoordinates: coordinates,
             // Pad so the route isn't flush with the map's edges.

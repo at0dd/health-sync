@@ -72,14 +72,17 @@ import Testing
          "altitude":{"data":[100,101,102]},
          "heartrate":{"data":[120,125,130]},
          "watts":{"data":[200,null,220]},
+         "cadence":{"data":[0,0,0]},
          "velocity_smooth":{"data":[8.0,8.5,9.0]}}
         """#
         let activity = StravaActivity(id: 7, name: "Ride", sportType: "Ride", start: now, duration: 2)
-        let (client, transport) = try await connectedClient([(200, json, [:])])
+        let (client, transport) = try await connectedClient([(200, json, [:]), (200, #"{"id":7,"calories":812.4}"#, [:])])
         let recording = try await client.recording(of: activity)
 
         let byKind = Dictionary(uniqueKeysWithValues: recording.measurements.map { ($0.kind, $0) })
+        // Cadence is zero throughout, as Strava sends for streams a device didn't record: it's left out.
         #expect(Set(byKind.keys) == [.heartRate, .power, .speed, .altitude])
+        #expect(recording.activeEnergyKilocalories == 812.4)
         #expect(byKind[.heartRate]!.samples.map(\.value) == [120, 125, 130])
         #expect(byKind[.heartRate]!.samples.map(\.date) == [now, now + 1, now + 2])
         // A gap in the power stream is skipped, not read as zero.
@@ -87,8 +90,9 @@ import Testing
         #expect(recording.route.count == 2)
         #expect(recording.route[1].date == now + 1 && recording.route[1].altitudeMeters == 101)
 
-        let request = transport.sent.last!
-        #expect(request.url!.path == "/api/v3/activities/7/streams")
-        #expect(request.url!.query()!.contains("key_by_type=true"))
+        let streams = transport.sent[transport.sent.count - 2]
+        #expect(streams.url!.path == "/api/v3/activities/7/streams")
+        #expect(streams.url!.query()!.contains("key_by_type=true"))
+        #expect(transport.sent.last!.url!.path == "/api/v3/activities/7")
     }
 }
