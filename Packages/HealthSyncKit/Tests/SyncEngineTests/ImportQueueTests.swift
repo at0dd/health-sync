@@ -122,7 +122,7 @@ final class FakeGarmin: GarminActivityService, @unchecked Sendable {
         await queue.enqueue([ride(1), ride(2)])
         #expect(await queue.run() == .finished)
         let state = await queue.state
-        #expect(state.failed.map(\.id) == [1])
+        #expect(state.failed.map(\.garminID) == [1])
         #expect(state.importedCount == 1)
         #expect(staging.garminFIT(1) == nil)
     }
@@ -141,7 +141,7 @@ final class FakeGarmin: GarminActivityService, @unchecked Sendable {
         #expect(await first.run() == .paused(.rateLimited))
 
         let relaunched = makeQueue(garmin, store, file: file)
-        #expect(await relaunched.state.pending.map(\.id) == [2])
+        #expect(await relaunched.state.pending.map(\.garminID) == [2])
         #expect(await relaunched.run() == .finished)
         #expect(await relaunched.state.importedCount == 2)
     }
@@ -163,11 +163,11 @@ final class FakeGarmin: GarminActivityService, @unchecked Sendable {
         await queue.enqueue([ride(1)], now: start)
         _ = await queue.run()
         await queue.enqueue([ride(2)], now: start + 60)
-        #expect(await queue.state.running.map { $0.items.map(\.id) } == [[2]])
+        #expect(await queue.state.running.map { $0.items.map(\.garminID) } == [[2]])
         _ = await queue.run()
 
         let history = await queue.state.history
-        #expect(history.map { $0.items.map(\.id) } == [[2], [1]])  // newest first
+        #expect(history.map { $0.items.map(\.garminID) } == [[2], [1]])  // newest first
         #expect(history.allSatisfy { $0.imported.count == 1 })
     }
 
@@ -179,7 +179,7 @@ final class FakeGarmin: GarminActivityService, @unchecked Sendable {
         await queue.enqueue([ride(1), ride(2)])
         _ = await queue.run()
         let transfer = try #require(await queue.state.history.first)
-        #expect(transfer.failed.map(\.id) == [1] && transfer.hasFailures)
+        #expect(transfer.failed.map(\.garminID) == [1] && transfer.hasFailures)
 
         garmin.files[1] = try fit(for: ride(1))
         await queue.retry(transfer.id)
@@ -201,7 +201,7 @@ final class FakeGarmin: GarminActivityService, @unchecked Sendable {
         await queue.enqueue([ride(1)])
         _ = await queue.run()
         let transfers = await queue.state.transfers
-        #expect(transfers.count == 1 && transfers[0].imported.map(\.id) == [1])
+        #expect(transfers.count == 1 && transfers[0].imported.map(\.garminID) == [1])
     }
 
     @Test func removesHistoryButNotRunningTransfers() async throws {
@@ -231,6 +231,52 @@ final class FakeGarmin: GarminActivityService, @unchecked Sendable {
 
         await queue.removeExpired(now: start + ImportQueue.historyLifetime + 1)
         let left = await queue.state.history
-        #expect(left.count == 1 && left[0].failed.map(\.id) == [2])
+        #expect(left.count == 1 && left[0].failed.map(\.garminID) == [2])
+    }
+
+    @Test func mergeReplacesCopiesAndListsOtherAppsForCleanup() async throws {
+        let garmin = FakeGarmin()
+        let activity = ride(1)
+        garmin.files = [1: try fit(for: activity)]
+        let connectApp = SourceApp(bundleIdentifier: "com.garmin.connect.mobile", name: "Garmin Connect")
+        let connect = WorkoutSummary(id: UUID(), kind: .cycling, typeName: "Cycling", start: activity.start, end: activity.end,
+                                     source: connectApp, averageHeartRate: 139)
+        let store = InMemoryWorkoutStore(workouts: [connect], measurements: [
+            connect.id: [MeasurementSeries(kind: .heartRate, samples: [MeasurementSample(date: activity.start + 5, value: 139)])],
+        ])
+        // HealthSync imported it earlier too.
+        try await store.save(GarminImport.newWorkout(activity, recording: FITActivity(fitData: fit(for: activity))))
+        let ownImport = try #require(await store.workoutsByID.values.first { $0.source == .healthSync })
+
+        let checklist = CleanupChecklist(fileURL: nil)
+        let queue = ImportQueue(service: garmin, writer: store, staging: staging, fileURL: nil, checklist: checklist)
+        let request = MergeRequest(garmin: activity, workouts: [connect, ownImport]).prefilled()
+        await queue.enqueue([.merge(request)])
+        #expect(await queue.state.queuedIDs == [1])
+        #expect(await queue.run() == .finished)
+
+        let all = await store.workoutsByID.values
+        let merged = try #require(all.first { $0.isMerge })
+        #expect(merged.syncIdentifier == "merge:garmin:1" && merged.averagePowerWatts == 200)
+        #expect(all.count == 2 && all.contains { $0.id == connect.id } && !all.contains { $0.id == ownImport.id })
+        #expect(await checklist.items.map(\.id) == [connect.id])
+        #expect(await queue.state.history.first?.imported.first?.isMerge == true)
+        #expect(staging.garminFIT(1) == nil)
+
+        // Ticked off once the user deletes it in the Health app.
+        await store.delete(connect.id)
+        let otherApp = WorkoutSummary(id: UUID(), kind: .running, typeName: "Running", start: activity.start - 86_400,
+                                      end: activity.start - 82_800, source: connectApp)
+        await store.save(otherApp)
+        #expect(await checklist.reconcile(with: store).isEmpty)
+    }
+
+    @Test func checklistKeepsItemsWhenNoOtherAppIsVisible() async {
+        let gone = WorkoutSummary(id: UUID(), kind: .cycling, typeName: "Cycling", start: start, end: start + 60,
+                                  source: SourceApp(bundleIdentifier: "x", name: "X"))
+        let checklist = CleanupChecklist(fileURL: nil)
+        await checklist.add([gone])
+        // Without read access Apple Health returns only HealthSync's own Workouts.
+        #expect(await checklist.reconcile(with: InMemoryWorkoutStore()).map(\.id) == [gone.id])
     }
 }

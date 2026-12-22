@@ -31,6 +31,9 @@ public protocol WorkoutStore: Sendable {
     /// `route(for:)` has altitudes: use `MeasurementSeries.altitude(from:)` for that.
     func measurements(for workoutID: UUID) async throws -> [MeasurementSeries]
 
+    /// One Workout's Summary, or `nil` when Apple Health no longer has it (or HealthSync can't read it).
+    func workout(id: UUID) async throws -> WorkoutSummary?
+
     /// The Workout's route, or an empty array for workouts without one.
     func route(for workoutID: UUID) async throws -> [RoutePoint]
 

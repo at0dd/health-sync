@@ -5,7 +5,9 @@ import GarminClient
 import HealthStore
 
 /// Runs an approved Import: for each Garmin Activity, download its FIT file into Staging,
-/// read it, save the Workout to Apple Health, then delete the staged file.
+/// read it, save the Workout to Apple Health, then delete the staged file. A Merge loads every
+/// record of its Duplicate Group, saves the merged Workout, deletes HealthSync's earlier Workouts
+/// and puts other apps' on the Cleanup Checklist.
 ///
 /// Each approved Import is a Transfer; finished Transfers stay as history until removed.
 /// The queue is saved after every step, so an Import interrupted by the app closing picks up
@@ -19,9 +21,50 @@ public actor ImportQueue {
             case failed(String)
         }
 
-        public var activity: GarminActivity
+        public enum Action: Codable, Sendable, Hashable {
+            case importGarmin(GarminActivity)
+            case merge(MergeRequest)
+        }
+
+        public var action: Action
         public var status: Status
-        public var id: Int64 { activity.id }
+
+        public init(action: Action, status: Status = .pending) {
+            self.action = action
+            self.status = status
+        }
+
+        public var id: String {
+            switch action {
+            case .importGarmin(let activity): "import:" + activity.syncIdentifier
+            case .merge(let request): request.id
+            }
+        }
+
+        /// The Garmin Activity this item imports or merges, if any.
+        public var garminActivity: GarminActivity? {
+            switch action {
+            case .importGarmin(let activity): activity
+            case .merge(let request): request.garmin
+            }
+        }
+
+        public var garminID: Int64? { garminActivity?.id }
+        public var isMerge: Bool { if case .merge = action { true } else { false } }
+
+        /// The Summary to show for it: the Garmin Activity's, or the best Workout's.
+        public var summary: WorkoutSummary {
+            switch action {
+            case .importGarmin(let activity): activity.summary
+            case .merge(let request): request.priority.sorted(request.records).first?.summary ?? request.workouts[0]
+            }
+        }
+
+        /// The Garmin name when there is one, otherwise the type.
+        public var title: String {
+            if let name = garminActivity?.name, !name.isEmpty { return name }
+            return garminActivity?.typeName ?? summary.typeName
+        }
     }
 
     /// One approved Import: the Activities chosen in one Preview, kept as history after it finishes.
@@ -57,7 +100,8 @@ public actor ImportQueue {
         public var failed: [Item] { transfers.flatMap(\.failed) }
         public var hasPending: Bool { transfers.contains(where: \.hasPending) }
         public var hasFailures: Bool { transfers.contains(where: \.hasFailures) }
-        public var queuedIDs: Set<Int64> { Set(pending.map(\.id)) }
+        /// Garmin activity IDs waiting to be imported or merged.
+        public var queuedIDs: Set<Int64> { Set(pending.compactMap(\.garminID)) }
         /// Transfers still importing.
         public var running: [Transfer] { transfers.filter(\.hasPending) }
         /// Finished Transfers, newest first.
@@ -88,15 +132,19 @@ public actor ImportQueue {
 
     public private(set) var state: State
     private let service: any GarminActivityService
-    private let writer: any WorkoutWriter
+    private let store: any WorkoutStore & WorkoutWriter
+    private let checklist: CleanupChecklist?
     private let staging: Staging
     private let fileURL: URL?
     private var isRunning = false
 
     /// - Parameter fileURL: where the queue is kept between launches, or `nil` to keep it in memory.
-    public init(service: any GarminActivityService, writer: any WorkoutWriter, staging: Staging, fileURL: URL?) {
+    /// - Parameter checklist: where Workouts replaced by a Merge are listed for the user to delete.
+    public init(service: any GarminActivityService, writer: any WorkoutStore & WorkoutWriter, staging: Staging,
+                fileURL: URL?, checklist: CleanupChecklist? = nil) {
         self.service = service
-        self.writer = writer
+        self.store = writer
+        self.checklist = checklist
         self.staging = staging
         self.fileURL = fileURL
         state = fileURL
@@ -111,24 +159,29 @@ public actor ImportQueue {
     /// Finished Transfers without failures are dropped from the history after this long.
     public static let historyLifetime: TimeInterval = 90 * 86_400
 
-    /// Adds approved Activities as a new Transfer. An Activity that failed in an earlier
+    /// Adds approved Imports and Merges as a new Transfer. An item that failed in an earlier
     /// Transfer is tried again here, so its old failure is dropped.
-    public func enqueue(_ activities: [GarminActivity], now: Date = .now) {
-        let queued = state.queuedIDs
-        let new = activities.filter { !queued.contains($0.id) }
+    public func enqueue(_ actions: [Item.Action], now: Date = .now) {
+        let queued = Set(state.pending.map(\.id))
+        let new = actions.map { Item(action: $0) }.filter { !queued.contains($0.id) }
         guard !new.isEmpty else { return }
         let ids = Set(new.map(\.id))
         for index in state.transfers.indices {
             state.transfers[index].items.removeAll { ids.contains($0.id) }
         }
         state.transfers.removeAll { $0.items.isEmpty }
-        state.transfers.append(Transfer(created: now, items: new.map { Item(activity: $0, status: .pending) }))
+        state.transfers.append(Transfer(created: now, items: new))
         removeExpired(now: now)
+    }
+
+    /// Adds Garmin Activities to import as a new Transfer.
+    public func enqueue(_ activities: [GarminActivity], now: Date = .now) {
+        enqueue(activities.map(Item.Action.importGarmin), now: now)
     }
 
     /// Drops everything still waiting, and its staged files. Already imported Workouts stay in Apple Health.
     public func cancelPending() {
-        for item in state.pending { staging.removeGarminFIT(item.id) }
+        for item in state.pending { if let id = item.garminID { staging.removeGarminFIT(id) } }
         for index in state.transfers.indices {
             state.transfers[index].items.removeAll { $0.status == .pending }
         }
@@ -137,7 +190,7 @@ public actor ImportQueue {
     }
 
     /// Tries failed Activities of a Transfer again: those in `itemIDs`, or all of them.
-    public func retry(_ transferID: UUID, itemIDs: Set<Int64>? = nil) {
+    public func retry(_ transferID: UUID, itemIDs: Set<String>? = nil) {
         guard let index = state.transfers.firstIndex(where: { $0.id == transferID }) else { return }
         for item in state.transfers[index].items.indices {
             guard case .failed = state.transfers[index].items[item].status else { continue }
@@ -176,9 +229,12 @@ public actor ImportQueue {
 
         while let (transfer, index) = nextPending() {
             if Task.isCancelled { return .cancelled }
-            let activity = state.transfers[transfer].items[index].activity
+            let action = state.transfers[transfer].items[index].action
             do {
-                try await importActivity(activity)
+                switch action {
+                case .importGarmin(let activity): try await importActivity(activity)
+                case .merge(let request): try await merge(request)
+                }
                 state.transfers[transfer].items[index].status = .imported
             } catch is CancellationError {
                 return .cancelled
@@ -205,6 +261,43 @@ public actor ImportQueue {
     }
 
     private func importActivity(_ activity: GarminActivity) async throws {
+        let recording = try await garminRecording(activity)
+        try await saveWorkout(GarminImport.newWorkout(activity, recording: recording))
+        staging.removeGarminFIT(activity.id)
+    }
+
+    private func merge(_ request: MergeRequest) async throws {
+        var data: [String: RecordData] = [:]
+        for record in request.candidates {
+            switch record {
+            case .garmin(let activity):
+                let recording = try await garminRecording(activity)
+                data[record.id] = RecordData(summary: activity.summary, measurements: recording.measurements, route: recording.route)
+            case .workout(let workout):
+                do {
+                    // A Workout deleted since the Preview has nothing to give; the rest are used instead.
+                    guard try await store.workout(id: workout.id) != nil else { continue }
+                    async let measurements = store.measurements(for: workout.id)
+                    async let route = store.route(for: workout.id)
+                    data[record.id] = RecordData(summary: workout, measurements: try await measurements, route: try await route)
+                } catch WorkoutWriteError.healthLocked {
+                    throw PauseError(reason: .healthLocked)
+                }
+            }
+        }
+        guard let workout = MergePlanner.workout(for: request, data: data) else { throw ImportError.nothingToMerge }
+        try await saveWorkout(workout)
+        do {
+            try await store.deleteOwnWorkouts(request.ownWorkoutsToDelete.map(\.id))
+        } catch WorkoutWriteError.healthLocked {
+            throw PauseError(reason: .healthLocked)
+        }
+        await checklist?.add(request.replacedWorkouts)
+        if let garmin = request.garmin { staging.removeGarminFIT(garmin.id) }
+    }
+
+    /// The Garmin Activity's FIT file, read. Downloaded into Staging first unless it's already there.
+    private func garminRecording(_ activity: GarminActivity) async throws -> FITActivity {
         let data: Data
         if let staged = staging.garminFIT(activity.id) {
             data = staged
@@ -218,24 +311,23 @@ public actor ImportQueue {
             }
             try staging.storeGarminFIT(data, id: activity.id)
         }
-
-        let recording: FITActivity
         do {
-            recording = try FITActivity(fitData: data)
+            return try FITActivity(fitData: data)
         } catch {
             // A file that can't be read won't get better by downloading it again later.
             staging.removeGarminFIT(activity.id)
             throw ImportError.unreadableFile
         }
+    }
 
+    private func saveWorkout(_ workout: NewWorkout) async throws {
         do {
-            try await writer.save(GarminImport.newWorkout(activity, recording: recording))
+            try await store.save(workout)
         } catch WorkoutWriteError.healthLocked {
             throw PauseError(reason: .healthLocked)
         } catch WorkoutWriteError.notAuthorized {
             throw PauseError(reason: .notAuthorized)
         }
-        staging.removeGarminFIT(activity.id)
     }
 
     private func save() {
@@ -251,10 +343,12 @@ public actor ImportQueue {
 
 public enum ImportError: Error, LocalizedError {
     case unreadableFile
+    case nothingToMerge
 
     public var errorDescription: String? {
         switch self {
         case .unreadableFile: "Garmin's file for this activity couldn't be read."
+        case .nothingToMerge: "None of this activity's copies could be read, so there was nothing to merge."
         }
     }
 }

@@ -55,6 +55,10 @@ public actor InMemoryWorkoutStore: WorkoutStore {
         (measurementsByID[workoutID] ?? []).filter { !$0.isEmpty }
     }
 
+    public func workout(id: UUID) async throws -> WorkoutSummary? {
+        workoutsByID[id]
+    }
+
     public func route(for workoutID: UUID) async throws -> [RoutePoint] {
         routesByID[workoutID] ?? []
     }
@@ -114,8 +118,13 @@ extension InMemoryWorkoutStore: WorkoutWriter {
             distanceMeters: workout.distanceMeters, activeEnergyKilocalories: workout.activeEnergyKilocalories,
             averageHeartRate: series(.heartRate)?.average, maximumHeartRate: series(.heartRate)?.maximum,
             averagePowerWatts: series(.power)?.average, maximumPowerWatts: series(.power)?.maximum,
-            averageCadence: series(.cadence)?.average, syncIdentifier: workout.syncIdentifier
+            averageCadence: series(.cadence)?.average, syncIdentifier: workout.syncIdentifier,
+            isMerge: workout.isMerge
         )
         save(summary, measurements: workout.measurements, route: workout.route)
+    }
+
+    public func deleteOwnWorkouts(_ ids: [UUID]) async throws {
+        for id in ids where workoutsByID[id]?.source == .healthSync { delete(id) }
     }
 }

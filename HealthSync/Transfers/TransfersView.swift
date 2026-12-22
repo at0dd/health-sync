@@ -44,6 +44,10 @@ struct TransfersView: View {
                     }
                 }
 
+                if !imports.cleanup.isEmpty {
+                    CleanupSection()
+                }
+
                 let history = imports.state.history
                 if !history.isEmpty {
                     Section {
@@ -112,9 +116,41 @@ private struct TransferRow: View {
         .padding(.vertical, 2)
     }
 
+    /// "2 imported · 1 merged · Dec 22 at 11:18 AM".
     private var summary: String {
-        let count = transfer.imported.count
-        return "\(count) \(count == 1 ? "ride" : "rides") imported · \(transfer.created.formatted(date: .abbreviated, time: .shortened))"
+        let merged = transfer.imported.filter(\.isMerge).count
+        let imported = transfer.imported.count - merged
+        var parts: [String] = []
+        if imported > 0 || merged == 0 { parts.append("\(imported) imported") }
+        if merged > 0 { parts.append("\(merged) merged") }
+        parts.append(transfer.created.formatted(date: .abbreviated, time: .shortened))
+        return parts.joined(separator: " · ")
+    }
+}
+
+/// Other apps' Workouts replaced by a Merge, for the user to delete in the Health app.
+/// Each disappears by itself once it's deleted there.
+private struct CleanupSection: View {
+    @Environment(ImportModel.self) private var imports
+    @Environment(ActivitiesModel.self) private var activities
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        Section {
+            ForEach(imports.cleanup) { item in
+                SummaryRow(title: item.workout.source.name, summary: item.workout, units: activities.units)
+                    .swipeActions {
+                        Button("Keep", systemImage: "xmark") { Task { await imports.dismissCleanup(item) } }
+                    }
+            }
+            Button("Open Health App", systemImage: "heart.text.square") {
+                if let url = URL(string: "x-apple-health://") { openURL(url) }
+            }
+        } header: {
+            Text("Cleanup Checklist · \(imports.cleanup.count)")
+        } footer: {
+            Text("These were replaced by merged workouts. Apple doesn't let apps delete other apps' workouts, so delete them in the Health app: Browse › Activity › Workouts › Show All Data, then swipe left. Each disappears from this list once it's deleted. Swipe left here to keep one instead.")
+        }
     }
 }
 
@@ -126,7 +162,7 @@ private struct ImportProgress: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Importing \(imports.finishedCount) of \(imports.total)")
+            Text("\(imports.state.running.flatMap(\.items).allSatisfy(\.isMerge) ? "Merging" : "Importing") \(imports.finishedCount) of \(imports.total)")
                 .font(.headline)
             ProgressView(value: Double(imports.finishedCount), total: Double(max(imports.total, 1)))
             if let pause = imports.pause {
@@ -134,7 +170,7 @@ private struct ImportProgress: View {
                     .font(.subheadline)
                     .foregroundStyle(.orange)
             } else if let current = imports.current {
-                Text("\(current.name.isEmpty ? current.typeName : current.name) · \(current.start.formatted(date: .abbreviated, time: .omitted))")
+                Text("\(current.title) · \(current.summary.start.formatted(date: .abbreviated, time: .omitted))")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             } else if garmin.activityService() == nil {

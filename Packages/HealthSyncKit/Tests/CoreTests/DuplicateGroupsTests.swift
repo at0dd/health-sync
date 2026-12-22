@@ -51,10 +51,13 @@ import Testing
         #expect(group.hasDuplicateWorkouts)
     }
 
-    @Test func oneWorkoutPlusItsGarminActivityIsNotADuplicate() {
-        let activities = DuplicateGroups.activities(from: [.workout(workout(0, 60)), .garmin(garmin(1, 0, 60))])
+    @Test func ownImportPlusItsGarminActivityIsNotADuplicate() {
+        let activities = DuplicateGroups.activities(from: [.workout(workout(0, 60, source: .healthSync)), .garmin(garmin(1, 0, 60))])
         #expect(activities.count == 1)
         #expect(!activities[0].hasDuplicateWorkouts)
+        // Another app's copy of the Garmin Activity is worth merging: it lacks the FIT file's data.
+        let fromAnotherApp = DuplicateGroups.activities(from: [.workout(workout(0, 60)), .garmin(garmin(1, 0, 60))])
+        #expect(fromAnotherApp[0].hasDuplicateWorkouts)
     }
 
     @Test func singleRecordKeepsItsID() {

@@ -33,7 +33,13 @@ struct RootView: View {
                 _ = await (list, importing)
             }
             // Imports run while the app is open; pick up where they stopped when it comes back.
-            .onChange(of: scenePhase) { if scenePhase == .active { imports.resume() } }
+            .task { await imports.observeHealthChanges() }
+            .onChange(of: scenePhase) {
+                if scenePhase == .active {
+                    imports.resume()
+                    Task { await imports.reconcileCleanup() }
+                }
+            }
         } else {
             SetupView { hasCompletedSetup = true }
         }

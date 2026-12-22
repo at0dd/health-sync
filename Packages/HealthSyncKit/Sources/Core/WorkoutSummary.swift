@@ -40,6 +40,8 @@ public struct WorkoutSummary: Codable, Sendable, Hashable, Identifiable {
     /// Apple Health's `HKMetadataKeySyncIdentifier`: "garmin:<activity ID>" on Workouts HealthSync imported,
     /// and on a Garmin Activity's own Summary, so the two are always recognised as the same Activity.
     public var syncIdentifier: String?
+    /// A Workout HealthSync saved by merging a Duplicate Group.
+    public var isMerge: Bool
 
     public init(
         id: UUID,
@@ -56,7 +58,8 @@ public struct WorkoutSummary: Codable, Sendable, Hashable, Identifiable {
         averagePowerWatts: Double? = nil,
         maximumPowerWatts: Double? = nil,
         averageCadence: Double? = nil,
-        syncIdentifier: String? = nil
+        syncIdentifier: String? = nil,
+        isMerge: Bool = false
     ) {
         self.id = id
         self.kind = kind
@@ -73,6 +76,7 @@ public struct WorkoutSummary: Codable, Sendable, Hashable, Identifiable {
         self.maximumPowerWatts = maximumPowerWatts
         self.averageCadence = averageCadence
         self.syncIdentifier = syncIdentifier
+        self.isMerge = isMerge
     }
 
     public var duration: TimeInterval { end.timeIntervalSince(start) }
