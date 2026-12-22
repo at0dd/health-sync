@@ -39,7 +39,6 @@ struct StravaSettingsView: View {
                     apiAppSummary
                 case .connected(let athlete, let missingScopes):
                     connectedSection(athlete: athlete, missingScopes: missingScopes)
-                    apiAppSummary
                 }
             }
             .onChange(of: focusedField) { _, field in
@@ -64,7 +63,7 @@ struct StravaSettingsView: View {
         .alert("Connected", isPresented: $testSucceeded) {
             Button("OK", role: .cancel) {}
         } message: {
-            Text("Strava accepted HealthSync's access.")
+            Text("Your Strava sign-in works.")
         }
         .alert("Couldn't Connect to Strava", isPresented: Binding(
             get: { errorMessage != nil || strava.signInError != nil },
@@ -221,6 +220,7 @@ struct StravaSettingsView: View {
         Group {
             Section {
                 LabeledContent("Connected as", value: athlete.isEmpty ? "Strava athlete" : athlete)
+                LabeledContent("Client ID", value: strava.credentials?.clientID ?? "")
                 Button {
                     Task { await test() }
                 } label: {
@@ -232,9 +232,9 @@ struct StravaSettingsView: View {
                 .disabled(isWorking || isTesting)
                 Button("Disconnect Strava", role: .destructive) { confirmingDisconnect = true }
                     .confirmationDialog("Disconnect Strava?", isPresented: $confirmingDisconnect, titleVisibility: .visible) {
-                        Button("Disconnect", role: .destructive) { Task { await strava.disconnect() } }
+                        Button("Disconnect", role: .destructive) { Task { await strava.removeCredentials() } }
                     } message: {
-                        Text("HealthSync stops reading from Strava. Nothing is deleted from Strava or Apple Health.")
+                        Text("HealthSync stops reading from Strava and removes your API app's Client ID and Secret from this iPhone. Nothing is deleted from Strava or Apple Health.")
                     }
             } header: {
                 Text("Connection")
