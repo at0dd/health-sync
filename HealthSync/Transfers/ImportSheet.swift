@@ -1,8 +1,9 @@
 import Core
 import SwiftUI
 
-/// Transfers › Import from Garmin: choose a date range, then review the Preview and import.
-struct GarminImportSheet: View {
+/// Transfers › Import from Garmin or Strava: choose a date range, then review the Preview and import.
+struct ImportSheet: View {
+    let service: Service
     @Environment(\.dismiss) private var dismiss
     @State private var range = ImportRange.last30Days
     @State private var customStart = Calendar.current.date(byAdding: .month, value: -1, to: .now)!
@@ -23,12 +24,12 @@ struct GarminImportSheet: View {
                         DatePicker("To", selection: $customEnd, in: customStart...Date.now, displayedComponents: .date)
                     }
                 } header: {
-                    Text("Import Garmin Activities From")
+                    Text("Import \(service.displayName) Activities From")
                 } footer: {
                     Text("Next, you'll see what will be imported before anything is saved to Apple Health.")
                 }
             }
-            .navigationTitle("Import from Garmin")
+            .navigationTitle("Import from \(service.displayName)")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel", role: .cancel) { dismiss() } }
@@ -37,10 +38,19 @@ struct GarminImportSheet: View {
                 }
             }
             .navigationDestination(isPresented: $showingPreview) {
-                ImportPreviewView(range: range.interval(customStart: customStart, customEnd: customEnd)) { dismiss() }
+                let interval = range.interval(customStart: customStart, customEnd: customEnd)
+                if service == .strava {
+                    StravaImportPreviewView(range: interval) { dismiss() }
+                } else {
+                    ImportPreviewView(range: interval) { dismiss() }
+                }
             }
             #if DEBUG
-            .onAppear { if UserDefaults.standard.bool(forKey: "ShowImportPreview") { showingPreview = true } }
+            .onAppear {
+                if UserDefaults.standard.bool(forKey: "ShowImportPreview") || UserDefaults.standard.bool(forKey: "ShowStravaImportPreview") {
+                    showingPreview = true
+                }
+            }
             #endif
         }
     }
@@ -61,7 +71,7 @@ enum ImportRange: String, CaseIterable, Identifiable {
         }
     }
 
-    /// Garmin Connect launched in 2008, so nothing is older than this.
+    /// Garmin Connect launched in 2008 and Strava in 2009, so nothing is older than this.
     static let earliest = Calendar.current.date(from: DateComponents(year: 2000, month: 1, day: 1))!
 
     func interval(customStart: Date, customEnd: Date, now: Date = .now, calendar: Calendar = .current) -> DateInterval {
@@ -78,7 +88,7 @@ enum ImportRange: String, CaseIterable, Identifiable {
     }
 }
 
-/// The Preview: New Activities and Merges (each can be turned off), and Skipped ones with reasons.
+/// Garmin's Preview: New Activities and Merges (each can be turned off), and Skipped ones with reasons.
 struct ImportPreviewView: View {
     let range: DateInterval
     let onImported: () -> Void

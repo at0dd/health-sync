@@ -31,11 +31,15 @@ struct RootView: View {
             .task { await model.requestAuthorization() }
             .task(id: garmin.keyGeneration) {
                 async let list: Void = model.garminConnectionChanged()
-                async let importing: Void = imports.garminChanged()
+                async let importing: Void = imports.servicesChanged()
                 _ = await (list, importing)
             }
             // Starts Strava at launch, and reconnects when it's connected, disconnected, revoked or restored.
-            .task(id: strava.generation) { await model.stravaConnectionChanged() }
+            .task(id: strava.generation) {
+                async let list: Void = model.stravaConnectionChanged()
+                async let importing: Void = imports.servicesChanged()
+                _ = await (list, importing)
+            }
             // Imports run while the app is open; pick up where they stopped when it comes back.
             .task { await imports.observeHealthChanges() }
             // Notices at launch if the athlete revoked HealthSync's access on Strava's website.

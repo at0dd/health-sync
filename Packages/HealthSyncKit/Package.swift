@@ -30,12 +30,12 @@ let package = Package(
         // Reading (and, for generated data, writing) FIT activity files.
         .target(name: "FITCodec", dependencies: ["Core", .product(name: "FITSwiftSDK", package: "fit-swift-sdk")]),
         // Imports: the queue, Staging and writing to Apple Health.
-        .target(name: "SyncEngine", dependencies: ["Core", "FITCodec", "GarminClient", "HealthStore"]),
+        .target(name: "SyncEngine", dependencies: ["Core", "FITCodec", "GarminClient", "HealthStore", "StravaClient"]),
         .testTarget(name: "CoreTests", dependencies: ["Core"]),
         .testTarget(name: "FITCodecTests", dependencies: ["FITCodec"]),
         .testTarget(name: "GarminClientTests", dependencies: ["GarminClient", "APISupport"]),
         .testTarget(name: "HealthStoreTests", dependencies: ["HealthStore"]),
         .testTarget(name: "StravaClientTests", dependencies: ["StravaClient", "APISupport"]),
-        .testTarget(name: "SyncEngineTests", dependencies: ["SyncEngine"]),
+        .testTarget(name: "SyncEngineTests", dependencies: ["SyncEngine", "StravaClient"]),
     ]
 )

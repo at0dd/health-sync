@@ -12,7 +12,7 @@ struct MergePriorityView: View {
         List {
             Section {
                 ForEach(entries, id: \.self) { entry in
-                    Label(name(entry), systemImage: entry == MergePriority.garmin ? Service.garmin.symbolName : Service.appleHealth.symbolName)
+                    Label(name(entry), systemImage: symbol(entry))
                 }
                 .onMove { from, to in
                     entries.move(fromOffsets: from, toOffset: to)
@@ -27,18 +27,29 @@ struct MergePriorityView: View {
         .task { entries = Self.entries(priority: imports.mergePriority, sourceApps: activities.sourceApps) }
     }
 
+    private func symbol(_ entry: String) -> String {
+        switch entry {
+        case MergePriority.garmin: Service.garmin.symbolName
+        case MergePriority.strava: Service.strava.symbolName
+        default: Service.appleHealth.symbolName
+        }
+    }
+
     private func name(_ entry: String) -> String {
         if entry == MergePriority.garmin { return "Garmin (FIT file)" }
+        if entry == MergePriority.strava { return "Strava (rebuilt from streams)" }
         return activities.sourceApps.first { $0.bundleIdentifier == entry }?.name ?? entry
     }
 
-    /// The saved order, then Source Apps not in it yet. HealthSync itself ranks as Garmin, so it isn't listed.
+    /// The saved order, then Source Apps not in it yet, then Strava unless the user placed it.
+    /// HealthSync itself ranks as the Service it imported from, so it isn't listed.
     static func entries(priority: MergePriority, sourceApps: [SourceApp]) -> [String] {
         var entries = priority.order
         if !entries.contains(MergePriority.garmin) { entries.insert(MergePriority.garmin, at: 0) }
         for app in sourceApps where app != .healthSync && !entries.contains(app.bundleIdentifier) {
             entries.append(app.bundleIdentifier)
         }
+        if !entries.contains(MergePriority.strava) { entries.append(MergePriority.strava) }
         return entries
     }
 }

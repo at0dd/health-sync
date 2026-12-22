@@ -1,7 +1,9 @@
+import Core
 import SwiftUI
 import SyncEngine
 
-/// Imports, their progress and history, plus warnings about the Garmin key and Garmin Connect's own sync.
+/// Imports from Garmin and Strava, their progress and history, plus warnings about the Garmin key,
+/// Strava access and Garmin Connect's own sync.
 /// Uploads, Auto-Sync, duplicates to review and the Cleanup Checklist arrive in later milestones.
 struct TransfersView: View {
     @Environment(GarminConnection.self) private var garmin
@@ -9,7 +11,7 @@ struct TransfersView: View {
     @Environment(StravaConnection.self) private var strava
     @Environment(AppRouter.self) private var router
     @State private var showingKeySheet = false
-    @State private var showingImport = false
+    @State private var importing: Service?
     @State private var path: [UUID] = []
 
     var body: some View {
@@ -40,12 +42,14 @@ struct TransfersView: View {
                         GarminConnectSyncWarning()
                     }
                 }
+                if imports.hasPending {
+                    Section {
+                        ImportProgress()
+                    }
+                }
                 Section {
                     if garmin.hasKey {
-                        if imports.hasPending {
-                            ImportProgress()
-                        }
-                        Button("Import from Garmin", systemImage: "arrow.down.circle") { showingImport = true }
+                        Button("Import from Garmin", systemImage: "arrow.down.circle") { importing = .garmin }
                             .disabled(imports.hasPending || garmin.activityService() == nil)
                     } else {
                         Text("Connect Garmin to import your rides into Apple Health with power and cadence.")
@@ -57,6 +61,22 @@ struct TransfersView: View {
                 } footer: {
                     if garmin.hasKey && !imports.hasPending {
                         Text("Choose a date range, check what will be imported, then save it to Apple Health. Imports run while HealthSync is open and continue next time if interrupted.")
+                    }
+                }
+                Section {
+                    if strava.token != nil {
+                        Button("Import from Strava", systemImage: "arrow.down.circle") { importing = .strava }
+                            .disabled(imports.hasPending || strava.activityService() == nil)
+                    } else {
+                        Text("Connect Strava to import rides that are only on Strava into Apple Health.")
+                            .foregroundStyle(.secondary)
+                        Button("Connect Strava", systemImage: "link") { router.openStravaSettings() }
+                    }
+                } header: {
+                    Text("Strava")
+                } footer: {
+                    if strava.token != nil && !imports.hasPending {
+                        Text("For rides recorded only on Strava, such as on Zwift. They're rebuilt from Strava's per-second data. Rides also on Garmin or already in Apple Health are skipped.")
                     }
                 }
 
@@ -95,10 +115,13 @@ struct TransfersView: View {
                 TransferDetailView(transferID: id)
             }
             .sheet(isPresented: $showingKeySheet) { GarminKeySheet() }
-            .sheet(isPresented: $showingImport) { GarminImportSheet() }
+            .sheet(item: $importing) { ImportSheet(service: $0) }
             .task { await imports.checkGarminConnectSync() }
             #if DEBUG
-            .onAppear { if UserDefaults.standard.bool(forKey: "ShowImportPreview") && imports.state.transfers.isEmpty { showingImport = true } }
+            .onAppear {
+                if UserDefaults.standard.bool(forKey: "ShowImportPreview") && imports.state.transfers.isEmpty { importing = .garmin }
+                if UserDefaults.standard.bool(forKey: "ShowStravaImportPreview") && imports.state.transfers.isEmpty { importing = .strava }
+            }
             .onChange(of: imports.state.history.first?.id) { _, id in
                 if UserDefaults.standard.bool(forKey: "OpenLatestTransfer"), let id { path = [id] }
             }
@@ -117,7 +140,7 @@ private struct TransferRow: View {
                 .font(.title2)
                 .foregroundStyle(transfer.hasFailures ? .orange : .green)
             VStack(alignment: .leading, spacing: 2) {
-                Text("Garmin → Apple Health")
+                Text(title)
                     .font(.headline)
                 Text(summary)
                     .font(.subheadline)
@@ -130,6 +153,14 @@ private struct TransferRow: View {
             }
         }
         .padding(.vertical, 2)
+    }
+
+    /// "Garmin → Apple Health", "Garmin and Strava → Apple Health", or "Merged in Apple Health" when
+    /// every item merged Apple Health's own copies.
+    private var title: String {
+        let services = Service.allCases.filter { service in transfer.items.contains { $0.service == service } }
+        guard !services.isEmpty else { return "Merged in Apple Health" }
+        return "\(services.map(\.displayName).formatted(.list(type: .and))) → Apple Health"
     }
 
     /// "2 imported · 1 merged · Dec 22 at 11:18 AM".
@@ -173,7 +204,6 @@ private struct CleanupSection: View {
 /// Progress of the running Import, or why it paused.
 private struct ImportProgress: View {
     @Environment(ImportModel.self) private var imports
-    @Environment(GarminConnection.self) private var garmin
     @State private var confirmingCancel = false
 
     var body: some View {
@@ -189,13 +219,13 @@ private struct ImportProgress: View {
                 Text("\(current.title) · \(current.summary.start.formatted(date: .abbreviated, time: .omitted))")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
-            } else if garmin.activityService() == nil {
-                Text("Paused until Garmin is connected again.")
+            } else if let service = imports.waitingFor {
+                Text("Paused until \(service.displayName) is connected again.")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
             HStack {
-                if imports.pause != nil, imports.pause != .keyRejected {
+                if let pause = imports.pause, pause != .keyRejected, pause != .stravaRevoked {
                     Button("Try Again") { imports.resume() }
                         .buttonStyle(.glass)
                 }

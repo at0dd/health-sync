@@ -3,10 +3,11 @@ import Foundation
 import GarminClient
 import HealthStore
 import Observation
+import StravaClient
 import SyncEngine
 
-/// Imports from Garmin into Apple Health: building the Preview, running the approved Import
-/// while the app is open, and resuming it on the next launch (docs/design.md › M2 › PR 3).
+/// Imports from Garmin and Strava into Apple Health: building the Preview, running the approved
+/// Import while the app is open, and resuming it on the next launch (docs/design.md › M2 › PR 3, M3 › PR 3).
 @Observable
 final class ImportModel {
     /// The Import queue's items: what's waiting, what's done, what failed.
@@ -23,6 +24,7 @@ final class ImportModel {
     typealias Store = any WorkoutStore & WorkoutWriter
     private let store: Store
     private let garmin: GarminConnection
+    private let strava: StravaConnection
     private let staging: Staging
     private let queueURL: URL?
     private let defaults: UserDefaults
@@ -31,15 +33,17 @@ final class ImportModel {
     private var runTask: Task<Void, Never>?
     private var retryTask: Task<Void, Never>?
 
-    /// After Garmin rate-limits an Import, wait this long before trying again by itself.
+    /// After Garmin or Strava rate-limits an Import, wait this long before trying again by itself.
     static let rateLimitPause: Duration = .seconds(5 * 60)
     static let garminConnectBundleID = "com.garmin.connect.mobile"
     private static let firstImportKey = "import.firstImportedAt"
     private static let mergePriorityKey = "merge.priority"
 
-    init(store: Store, garmin: GarminConnection, staging: Staging, queueURL: URL?, checklistURL: URL?, defaults: UserDefaults = .standard) {
+    init(store: Store, garmin: GarminConnection, strava: StravaConnection, staging: Staging, queueURL: URL?, checklistURL: URL?,
+         defaults: UserDefaults = .standard) {
         self.store = store
         self.garmin = garmin
+        self.strava = strava
         self.staging = staging
         self.queueURL = queueURL
         self.defaults = defaults
@@ -60,12 +64,14 @@ final class ImportModel {
     /// The item being imported or merged now.
     var current: ImportQueue.Item? { isRunning ? state.pending.first : nil }
 
-    /// Call at launch and whenever the Garmin key changes: picks up the saved queue and resumes it.
-    func garminChanged() async {
+    /// Call at launch and whenever the Garmin key or the Strava connection changes: picks up the saved
+    /// queue with the current services and resumes it.
+    func servicesChanged() async {
         runTask?.cancel()
         await runTask?.value
         let service: any GarminActivityService = garmin.activityService() ?? UnavailableGarmin()
-        let queue = ImportQueue(service: service, writer: store, staging: staging, fileURL: queueURL, checklist: checklist)
+        let queue = ImportQueue(service: service, strava: strava.activityService(), writer: store, staging: staging,
+                                fileURL: queueURL, checklist: checklist)
         self.queue = queue
         await queue.removeExpired()
         await reconcileCleanup()
@@ -74,9 +80,10 @@ final class ImportModel {
         resume()
     }
 
-    /// Continues a waiting Import, e.g. when the app comes back to the foreground.
+    /// Continues a waiting Import, e.g. when the app comes back to the foreground. Waits instead while
+    /// the next item's Service isn't connected.
     func resume() {
-        guard let queue, state.hasPending, runTask == nil, garmin.activityService() != nil else { return }
+        guard let queue, let next = state.pending.first, runTask == nil, canRun(next) else { return }
         retryTask?.cancel()
         isRunning = true
         pause = nil
@@ -85,6 +92,18 @@ final class ImportModel {
             let outcome = await queue.run { [weak self] state in await self?.update(state) }
             await finish(outcome, state: await queue.state)
         }
+    }
+
+    /// Whether the Services an item needs are connected and usable.
+    func canRun(_ item: ImportQueue.Item) -> Bool {
+        (item.garminActivity == nil || garmin.activityService() != nil)
+            && (item.stravaActivity == nil || strava.activityService() != nil)
+    }
+
+    /// The Import is waiting because a Service it needs isn't connected: "Garmin" or "Strava".
+    var waitingFor: Service? {
+        guard pause == nil, !isRunning, let next = state.pending.first, !canRun(next) else { return nil }
+        return next.garminActivity != nil && garmin.activityService() == nil ? .garmin : .strava
     }
 
     private func update(_ state: ImportQueue.State) async {
@@ -104,7 +123,8 @@ final class ImportModel {
         case .paused(let reason):
             pause = reason
             if reason == .keyRejected { await garmin.markKeyRejected() }
-            if reason == .rateLimited {
+            if reason == .stravaRevoked, strava.token != nil { await strava.markRevoked() }
+            if reason == .rateLimited || reason == .stravaRateLimited {
                 retryTask = Task { [weak self] in
                     try? await Task.sleep(for: Self.rateLimitPause)
                     guard !Task.isCancelled else { return }
@@ -171,12 +191,32 @@ final class ImportModel {
         return all
     }
 
+    /// Lists Strava Activities in `range` and checks each against Apple Health and, when connected, Garmin.
+    func buildStravaPreview(range: DateInterval) async throws -> StravaImportPreview {
+        guard let service = strava.activityService() else { throw StravaError.accessRevoked }
+        async let stravaActivities = service.allActivities(from: range.start, to: range.end)
+        async let workouts = workouts(in: range)
+        // Without Garmin, Activities on Garmin too just can't be recognised as such.
+        let garminActivities = (try? await garmin.activityService()?.allActivities(from: range.start, to: range.end)) ?? []
+        return StravaImportPreview(strava: try await stravaActivities, workouts: try await workouts,
+                                   garmin: garminActivities, queued: state.queuedStravaIDs)
+    }
+
     /// Asks for permission to save Workouts (the first time), then queues the Imports and Merges and starts.
     func start(_ activities: [GarminActivity], merges: [MergeRequest] = []) async throws {
+        try await enqueue(activities.map(ImportQueue.Item.Action.importGarmin) + merges.map(ImportQueue.Item.Action.merge))
+    }
+
+    /// The same for Strava Activities.
+    func start(strava activities: [StravaActivity]) async throws {
+        try await enqueue(activities.map(ImportQueue.Item.Action.importStrava))
+    }
+
+    private func enqueue(_ actions: [ImportQueue.Item.Action]) async throws {
         guard let queue else { return }
         try await store.requestWriteAuthorization()
         guard await store.canWriteWorkouts() else { throw WorkoutWriteError.notAuthorized }
-        await queue.enqueue(activities.map(ImportQueue.Item.Action.importGarmin) + merges.map(ImportQueue.Item.Action.merge))
+        await queue.enqueue(actions)
         state = await queue.state
         resume()
     }

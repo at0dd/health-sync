@@ -3,16 +3,18 @@ import FITCodec
 import Foundation
 import GarminClient
 import HealthStore
+import StravaClient
 
-/// Runs an approved Import: for each Garmin Activity, download its FIT file into Staging,
-/// read it, save the Workout to Apple Health, then delete the staged file. A Merge loads every
+/// Runs an approved Import: for each Garmin Activity, download its FIT file into Staging (for a
+/// Strava Activity, its streams), read it, save the Workout to Apple Health, then delete the staged file. A Merge loads every
 /// record of its Duplicate Group, saves the merged Workout, deletes HealthSync's earlier Workouts
 /// and puts other apps' on the Cleanup Checklist.
 ///
 /// Each approved Import is a Transfer; finished Transfers stay as history until removed.
 /// The queue is saved after every step, so an Import interrupted by the app closing picks up
 /// where it stopped on the next run. It pauses, rather than failing items, for problems that
-/// affect every item: a rejected Garmin key, Garmin rate limits, a locked iPhone or missing permission.
+/// affect every item: a rejected Garmin key, revoked Strava access, rate limits, a locked iPhone or
+/// missing permission.
 public actor ImportQueue {
     public struct Item: Codable, Sendable, Hashable, Identifiable {
         public enum Status: Codable, Sendable, Hashable {
@@ -23,6 +25,7 @@ public actor ImportQueue {
 
         public enum Action: Codable, Sendable, Hashable {
             case importGarmin(GarminActivity)
+            case importStrava(StravaActivity)
             case merge(MergeRequest)
         }
 
@@ -37,6 +40,7 @@ public actor ImportQueue {
         public var id: String {
             switch action {
             case .importGarmin(let activity): "import:" + activity.syncIdentifier
+            case .importStrava(let activity): "import:" + activity.syncIdentifier
             case .merge(let request): request.id
             }
         }
@@ -45,25 +49,47 @@ public actor ImportQueue {
         public var garminActivity: GarminActivity? {
             switch action {
             case .importGarmin(let activity): activity
+            case .importStrava: nil
             case .merge(let request): request.garmin
             }
         }
 
+        /// The Strava Activity this item imports or merges, if any.
+        public var stravaActivity: StravaActivity? {
+            switch action {
+            case .importGarmin: nil
+            case .importStrava(let activity): activity
+            case .merge(let request): request.strava
+            }
+        }
+
         public var garminID: Int64? { garminActivity?.id }
+        public var stravaID: Int64? { stravaActivity?.id }
+
+        /// Where the data comes from: Garmin for its imports and the Merges it's part of, Strava for its
+        /// imports and Merges without Garmin, and `nil` for Merges of Apple Health Workouts alone.
+        public var service: Service? {
+            switch action {
+            case .importGarmin: .garmin
+            case .importStrava: .strava
+            case .merge(let request): request.garmin != nil ? .garmin : request.strava != nil ? .strava : nil
+            }
+        }
         public var isMerge: Bool { if case .merge = action { true } else { false } }
 
         /// The Summary to show for it: the Garmin Activity's, or the best Workout's.
         public var summary: WorkoutSummary {
             switch action {
             case .importGarmin(let activity): activity.summary
+            case .importStrava(let activity): activity.summary
             case .merge(let request): request.priority.sorted(request.records).first?.summary ?? request.workouts[0]
             }
         }
 
-        /// The Garmin name when there is one, otherwise the type.
+        /// The Garmin or Strava name when there is one, otherwise the type.
         public var title: String {
-            if let name = garminActivity?.name, !name.isEmpty { return name }
-            return garminActivity?.typeName ?? summary.typeName
+            let names = [garminActivity?.name, stravaActivity?.name].compactMap { $0 }
+            return names.first { !$0.isEmpty } ?? garminActivity?.typeName ?? stravaActivity?.typeName ?? summary.typeName
         }
     }
 
@@ -102,6 +128,8 @@ public actor ImportQueue {
         public var hasFailures: Bool { transfers.contains(where: \.hasFailures) }
         /// Garmin activity IDs waiting to be imported or merged.
         public var queuedIDs: Set<Int64> { Set(pending.compactMap(\.garminID)) }
+        /// Strava activity IDs waiting to be imported or merged.
+        public var queuedStravaIDs: Set<Int64> { Set(pending.compactMap(\.stravaID)) }
         /// Transfers still importing.
         public var running: [Transfer] { transfers.filter(\.hasPending) }
         /// Finished Transfers, newest first.
@@ -111,6 +139,8 @@ public actor ImportQueue {
     public enum Pause: Sendable, Hashable {
         case keyRejected
         case rateLimited
+        case stravaRevoked
+        case stravaRateLimited
         case healthLocked
         case notAuthorized
 
@@ -118,6 +148,8 @@ public actor ImportQueue {
             switch self {
             case .keyRejected: "Garmin didn't accept your key. Replace it in Settings › Garmin Connect to continue."
             case .rateLimited: "Garmin asked HealthSync to slow down. The Import will continue in a few minutes."
+            case .stravaRevoked: "Strava no longer allows HealthSync access. Connect again in Settings › Strava to continue."
+            case .stravaRateLimited: "HealthSync reached Strava's limit on requests. The Import will continue in a few minutes."
             case .healthLocked: "Apple Health is unavailable while your iPhone is locked. The Import will continue when you unlock it."
             case .notAuthorized: WorkoutWriteError.notAuthorized.localizedDescription
             }
@@ -132,6 +164,7 @@ public actor ImportQueue {
 
     public private(set) var state: State
     private let service: any GarminActivityService
+    private let strava: (any StravaActivityService)?
     private let store: any WorkoutStore & WorkoutWriter
     private let checklist: CleanupChecklist?
     private let staging: Staging
@@ -140,9 +173,11 @@ public actor ImportQueue {
 
     /// - Parameter fileURL: where the queue is kept between launches, or `nil` to keep it in memory.
     /// - Parameter checklist: where Workouts replaced by a Merge are listed for the user to delete.
-    public init(service: any GarminActivityService, writer: any WorkoutStore & WorkoutWriter, staging: Staging,
-                fileURL: URL?, checklist: CleanupChecklist? = nil) {
+    /// - Parameter strava: where Strava Activities come from; `nil` while Strava isn't connected.
+    public init(service: any GarminActivityService, strava: (any StravaActivityService)? = nil,
+                writer: any WorkoutStore & WorkoutWriter, staging: Staging, fileURL: URL?, checklist: CleanupChecklist? = nil) {
         self.service = service
+        self.strava = strava
         self.store = writer
         self.checklist = checklist
         self.staging = staging
@@ -181,7 +216,10 @@ public actor ImportQueue {
 
     /// Drops everything still waiting, and its staged files. Already imported Workouts stay in Apple Health.
     public func cancelPending() {
-        for item in state.pending { if let id = item.garminID { staging.removeGarminFIT(id) } }
+        for item in state.pending {
+            if let id = item.garminID { staging.removeGarminFIT(id) }
+            if let id = item.stravaID { staging.removeStravaStreams(id) }
+        }
         for index in state.transfers.indices {
             state.transfers[index].items.removeAll { $0.status == .pending }
         }
@@ -233,6 +271,7 @@ public actor ImportQueue {
             do {
                 switch action {
                 case .importGarmin(let activity): try await importActivity(activity)
+                case .importStrava(let activity): try await importStrava(activity)
                 case .merge(let request): try await merge(request)
                 }
                 state.transfers[transfer].items[index].status = .imported
@@ -266,6 +305,13 @@ public actor ImportQueue {
         staging.removeGarminFIT(activity.id)
     }
 
+    private func importStrava(_ activity: StravaActivity) async throws {
+        let recording = try await stravaRecording(activity)
+        try await saveWorkout(StravaImport.newWorkout(activity, measurements: recording.measurements, route: recording.route,
+                                                      activeEnergyKilocalories: recording.activeEnergyKilocalories))
+        staging.removeStravaStreams(activity.id)
+    }
+
     private func merge(_ request: MergeRequest) async throws {
         var data: [String: RecordData] = [:]
         for record in request.candidates {
@@ -273,9 +319,11 @@ public actor ImportQueue {
             case .garmin(let activity):
                 let recording = try await garminRecording(activity)
                 data[record.id] = RecordData(summary: activity.summary, measurements: recording.measurements, route: recording.route)
-            case .strava:
-                // Merge requests hold only Garmin and Apple Health records until Strava joins Merges.
-                continue
+            case .strava(let activity):
+                let recording = try await stravaRecording(activity)
+                var summary = activity.summary
+                summary.activeEnergyKilocalories = recording.activeEnergyKilocalories
+                data[record.id] = RecordData(summary: summary, measurements: recording.measurements, route: recording.route)
             case .workout(let workout):
                 do {
                     // A Workout deleted since the Preview has nothing to give; the rest are used instead.
@@ -297,6 +345,26 @@ public actor ImportQueue {
         }
         await checklist?.add(request.replacedWorkouts)
         if let garmin = request.garmin { staging.removeGarminFIT(garmin.id) }
+        if let strava = request.strava { staging.removeStravaStreams(strava.id) }
+    }
+
+    /// The Strava Activity's streams, read. Downloaded into Staging first unless they're already there.
+    private func stravaRecording(_ activity: StravaActivity) async throws -> StravaRecording {
+        if let staged = staging.stravaStreams(activity.id),
+           let recording = try? JSONDecoder().decode(StravaRecording.self, from: staged) {
+            return recording
+        }
+        guard let strava else { throw PauseError(reason: .stravaRevoked) }
+        let recording: StravaRecording
+        do {
+            recording = try await strava.recording(of: activity)
+        } catch StravaError.accessRevoked {
+            throw PauseError(reason: .stravaRevoked)
+        } catch StravaError.rateLimited {
+            throw PauseError(reason: .stravaRateLimited)
+        }
+        try staging.storeStravaStreams(JSONEncoder().encode(recording), id: activity.id)
+        return recording
     }
 
     /// The Garmin Activity's FIT file, read. Downloaded into Staging first unless it's already there.

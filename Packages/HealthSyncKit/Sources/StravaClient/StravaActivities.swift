@@ -12,7 +12,7 @@ public protocol StravaActivityService: Sendable {
 }
 
 /// A Strava Activity's Measurements and route, from its streams, and its energy.
-public struct StravaRecording: Sendable, Hashable {
+public struct StravaRecording: Codable, Sendable, Hashable {
     public var measurements: [MeasurementSeries]
     public var route: [RoutePoint]
     public var activeEnergyKilocalories: Double?
