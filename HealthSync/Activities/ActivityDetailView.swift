@@ -14,8 +14,8 @@ struct ActivityDetailView: View {
     @Environment(ImportModel.self) private var imports
     @State private var loaded: [ActivityRecord.ID: DetailContent] = [:]
     @State private var failures: [ActivityRecord.ID: String] = [:]
-    /// `nil` until the user changes it; HealthSync's import of a Garmin Activity is hidden at first, as it repeats the FIT file.
-    @State private var hiddenChoice: Set<ActivityRecord.ID>?
+    /// Records the user has hidden. Every record is shown at first.
+    @State private var hidden: Set<ActivityRecord.ID> = []
     @State private var attempt = 0
     /// Shared across charts so dragging on one shows the same moment on all of them and on the map.
     @State private var selectedDate: Date?
@@ -27,13 +27,6 @@ struct ActivityDetailView: View {
     private var records: [ActivityRecord] { current.records }
     private var isComparing: Bool { records.count > 1 }
 
-    private var hidden: Set<ActivityRecord.ID> {
-        if let hiddenChoice { return hiddenChoice }
-        guard !current.garminActivities.isEmpty else { return [] }
-        return Set(records.filter {
-            if case .workout(let workout) = $0 { workout.source == .healthSync && !workout.isMerge } else { false }
-        }.map(\.id))
-    }
     private var shown: [ActivityRecord] { records.filter { !hidden.contains($0.id) } }
 
     private func color(_ record: ActivityRecord) -> Color { RecordStyle.color(record, among: records) }
@@ -131,7 +124,7 @@ struct ActivityDetailView: View {
                     Button {
                         var next = hidden
                         if isShown { next.insert(record.id) } else { next.remove(record.id) }
-                        if next.count < records.count { hiddenChoice = next }
+                        if next.count < records.count { hidden = next }
                     } label: {
                         HStack(spacing: 6) {
                             Image(systemName: isShown ? "checkmark.circle.fill" : "circle")
