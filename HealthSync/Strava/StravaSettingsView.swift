@@ -10,6 +10,8 @@ struct StravaSettingsView: View {
     @State private var clientID = ""
     @State private var clientSecret = ""
     @State private var isWorking = false
+    @State private var isTesting = false
+    @State private var testSucceeded = false
     @State private var errorMessage: String?
     @State private var confirmingDisconnect = false
     @State private var confirmingRemove = false
@@ -59,6 +61,11 @@ struct StravaSettingsView: View {
             }
         }
         .navigationTitle("Strava")
+        .alert("Connected", isPresented: $testSucceeded) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("Strava accepted HealthSync's access.")
+        }
         .alert("Couldn't Connect to Strava", isPresented: Binding(
             get: { errorMessage != nil || strava.signInError != nil },
             set: { if !$0 { errorMessage = nil; strava.signInError = nil } }
@@ -214,8 +221,15 @@ struct StravaSettingsView: View {
         Group {
             Section {
                 LabeledContent("Connected as", value: athlete.isEmpty ? "Strava athlete" : athlete)
-                Button("Test Connection") { Task { await test() } }
-                    .disabled(isWorking)
+                Button {
+                    Task { await test() }
+                } label: {
+                    HStack {
+                        Text("Test Connection")
+                        if isTesting { Spacer(); ProgressView() }
+                    }
+                }
+                .disabled(isWorking || isTesting)
             } header: {
                 Text("Connection")
             }
@@ -251,10 +265,11 @@ struct StravaSettingsView: View {
     }
 
     private func test() async {
-        isWorking = true
-        defer { isWorking = false }
+        isTesting = true
+        defer { isTesting = false }
         do {
             try await strava.testConnection()
+            testSucceeded = true
         } catch {
             errorMessage = error.localizedDescription
         }
