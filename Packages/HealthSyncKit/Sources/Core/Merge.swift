@@ -41,6 +41,8 @@ public struct MergePriority: Codable, Sendable, Hashable {
     public var order: [String]
 
     public static let garmin = "garmin"
+    /// Strava's streams. Merges don't use Strava yet (M3 PR 3); unlisted, it ranks after every listed entry.
+    public static let strava = "strava"
     /// Garmin's FIT file first: it's the richest record (docs/design.md › Duplicates and merging).
     public static let `default` = MergePriority(order: [garmin])
 
@@ -52,6 +54,7 @@ public struct MergePriority: Codable, Sendable, Hashable {
     public static func key(for record: ActivityRecord) -> String {
         switch record {
         case .garmin: garmin
+        case .strava: strava
         case .workout(let workout): workout.source == .healthSync ? garmin : workout.source.bundleIdentifier
         }
     }
@@ -150,9 +153,12 @@ extension ActivityRecord {
         case .power: return summary.averagePowerWatts != nil
         case .cadence: return summary.averageCadence != nil
         case .speed:
-            // Garmin's FIT file records speed whenever the ride has distance; Apple Health rarely does.
-            if case .garmin = self { return (summary.distanceMeters ?? 0) > 0 }
-            return false
+            // Garmin's FIT file and Strava's streams record speed whenever the ride has distance;
+            // Apple Health rarely does.
+            switch self {
+            case .garmin, .strava: return (summary.distanceMeters ?? 0) > 0
+            case .workout: return false
+            }
         case .route: return !summary.isIndoor
         }
     }

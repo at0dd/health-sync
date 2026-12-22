@@ -48,6 +48,12 @@ struct FilterBar: View {
                            isOn: membership(of: SourceApp.garmin.bundleIdentifier, in: \.sourceBundleIdentifiers))
                 }
             }
+            if model.showsStrava {
+                Section(Service.strava.displayName) {
+                    Toggle("Strava Activities", systemImage: Service.strava.symbolName,
+                           isOn: membership(of: SourceApp.strava.bundleIdentifier, in: \.sourceBundleIdentifiers))
+                }
+            }
             Section(Service.appleHealth.displayName) {
                 ForEach(model.sourceApps) { source in
                     Toggle(source.name, isOn: membership(of: source.bundleIdentifier, in: \.sourceBundleIdentifiers))

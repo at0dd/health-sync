@@ -2,13 +2,18 @@ import Core
 import SwiftUI
 
 extension ActivitiesModel {
-    /// A record's Measurements and route: a Garmin Activity's from its FIT file (downloaded, kept in
-    /// memory only), a Workout's from Apple Health.
+    /// A record's Measurements and route: a Garmin Activity's from its FIT file and a Strava Activity's
+    /// from its streams (both downloaded and kept in memory only), a Workout's from Apple Health.
     func recordData(_ record: ActivityRecord) async throws -> RecordData {
         switch record {
         case .garmin(let activity):
             let recording = try await garminRecording(for: activity.id)
             return RecordData(summary: activity.summary, measurements: recording.measurements, route: recording.route)
+        case .strava(let activity):
+            let recording = try await stravaRecording(for: activity)
+            var summary = activity.summary
+            summary.activeEnergyKilocalories = recording.activeEnergyKilocalories
+            return RecordData(summary: summary, measurements: recording.measurements, route: recording.route)
         case .workout(let workout):
             async let measurements = store.measurements(for: workout.id)
             async let route = store.route(for: workout.id)
@@ -19,23 +24,26 @@ extension ActivitiesModel {
 
 /// How a record is named and coloured wherever records are compared.
 enum RecordStyle {
-    /// "Garmin", "Garmin Connect", "Apple Watch", "Merged" or "HealthSync".
+    /// "Garmin", "Strava", "Garmin Connect", "Apple Watch", "Merged" or "HealthSync Import".
     static func label(_ record: ActivityRecord) -> String {
         switch record {
         case .garmin: Service.garmin.displayName
+        case .strava: Service.strava.displayName
         case .workout(let workout) where workout.isMerge: "Merged"
         case .workout(let workout) where workout.source == .healthSync: "HealthSync Import"
         case .workout(let workout): workout.source.name
         }
     }
 
-    private static let palette: [Color] = [.pink, .green, .purple, .brown, .cyan, .indigo, .mint]
+    private static let palette: [Color] = [.pink, .green, .brown, .cyan, .indigo, .mint]
 
-    /// Garmin is always blue and HealthSync's merge orange; other Source Apps take the next free colour.
+    /// Garmin is always blue, Strava its orange and HealthSync's merge purple; other Source Apps take
+    /// the next free colour.
     static func color(_ record: ActivityRecord, among records: [ActivityRecord]) -> Color {
         switch record {
         case .garmin: return .blue
-        case .workout(let workout) where workout.source == .healthSync: return workout.isMerge ? .orange : .teal
+        case .strava: return StravaSettingsView.stravaOrange
+        case .workout(let workout) where workout.source == .healthSync: return workout.isMerge ? .purple : .teal
         case .workout:
             let others = records.filter {
                 if case .workout(let workout) = $0 { workout.source != .healthSync } else { false }

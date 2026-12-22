@@ -91,3 +91,30 @@ import Testing
         #expect(UUID(garminActivityID: 1) != UUID(garminActivityID: 2))
     }
 }
+
+@Suite struct StravaGroupingTests {
+    let base = Date(timeIntervalSince1970: 1_800_000_000)
+
+    @Test func stravaJoinsTheGroupWithoutMakingItADuplicate() {
+        let workout = WorkoutSummary(id: UUID(), kind: .cycling, typeName: "Cycling", start: base, end: base + 3_600,
+                                     source: .healthSync)
+        let garmin = GarminActivity(id: 1, name: "", typeKey: "road_biking", start: base, duration: 3_600)
+        let strava = StravaActivity(id: 2, name: "Morning Ride", sportType: "Ride", start: base + 30, duration: 3_500)
+        let activities = DuplicateGroups.activities(from: [.workout(workout), .garmin(garmin), .strava(strava)])
+        #expect(activities.count == 1)
+        let group = activities[0]
+        #expect(group.services == [.appleHealth, .garmin, .strava])
+        // Garmin first, Strava last; Garmin has no name here, so Strava's is used.
+        #expect(group.records.map(\.service) == [.garmin, .appleHealth, .strava])
+        #expect(group.name == "Morning Ride")
+        // Apple Health holds only HealthSync's import of the Garmin Activity: Strava's copy doesn't make it a duplicate.
+        #expect(!group.needsMerge)
+    }
+
+    @Test func stravaOnlyActivityIsItsOwnRow() {
+        let strava = StravaActivity(id: 3, name: "Zwift", sportType: "VirtualRide", start: base, duration: 1_800)
+        let activities = DuplicateGroups.activities(from: [.strava(strava)])
+        #expect(activities.count == 1 && activities[0].services == [.strava] && activities[0].summary.isIndoor)
+        #expect(activities[0].id == "strava:3")
+    }
+}

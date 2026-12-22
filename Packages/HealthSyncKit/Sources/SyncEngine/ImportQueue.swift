@@ -273,6 +273,9 @@ public actor ImportQueue {
             case .garmin(let activity):
                 let recording = try await garminRecording(activity)
                 data[record.id] = RecordData(summary: activity.summary, measurements: recording.measurements, route: recording.route)
+            case .strava:
+                // Merge requests hold only Garmin and Apple Health records until Strava joins Merges.
+                continue
             case .workout(let workout):
                 do {
                     // A Workout deleted since the Preview has nothing to give; the rest are used instead.

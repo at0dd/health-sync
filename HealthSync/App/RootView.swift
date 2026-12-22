@@ -34,6 +34,8 @@ struct RootView: View {
                 async let importing: Void = imports.garminChanged()
                 _ = await (list, importing)
             }
+            // Starts Strava at launch, and reconnects when it's connected, disconnected, revoked or restored.
+            .task(id: strava.generation) { await model.stravaConnectionChanged() }
             // Imports run while the app is open; pick up where they stopped when it comes back.
             .task { await imports.observeHealthChanges() }
             // Notices at launch if the athlete revoked HealthSync's access on Strava's website.
