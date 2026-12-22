@@ -28,6 +28,7 @@ final class StravaConnection {
     private let defaults: UserDefaults
     private let notifier: KeyReminderScheduler
     private let isSample: Bool
+    private let sampleService: (any StravaActivityService)?
 
     private static let revokedKey = "strava.revoked"
 
@@ -36,8 +37,10 @@ final class StravaConnection {
         tokenStore: any SecretStore = KeychainSecretStore.stravaToken,
         defaults: UserDefaults = .standard,
         notifier: KeyReminderScheduler = KeyReminderScheduler(),
-        isSample: Bool = false
+        isSample: Bool = false,
+        sampleService: (any StravaActivityService)? = nil
     ) {
+        self.sampleService = sampleService
         self.credentialStore = credentialStore
         self.tokenStore = tokenStore
         self.defaults = defaults
@@ -162,6 +165,13 @@ final class StravaConnection {
     func client(ignoringRevoked: Bool = false) -> StravaClient? {
         guard let credentials, token != nil, ignoringRevoked || !isRevoked, !isSample else { return nil }
         return StravaClient(credentials: credentials, tokenStore: tokenStore)
+    }
+
+    /// Where Strava Activities come from: the API, or generated data in sample data mode.
+    /// `nil` until connected, and while access is revoked.
+    func activityService() -> (any StravaActivityService)? {
+        guard token != nil, !isRevoked else { return nil }
+        return isSample ? sampleService : client()
     }
 
     private func saveToken(_ token: StravaToken) throws {

@@ -15,7 +15,7 @@ struct ActivitiesView: View {
                     .listRowInsets(EdgeInsets())
                     .listRowSeparator(.hidden)
                     .listRowBackground(Color.clear)
-                if let message = model.garminError {
+                ForEach([model.garminError, model.stravaError].compactMap { $0 }, id: \.self) { message in
                     Label(message, systemImage: "exclamationmark.triangle.fill")
                         .font(.footnote)
                         .foregroundStyle(.orange)
@@ -70,6 +70,12 @@ struct ActivitiesView: View {
                 if UserDefaults.standard.bool(forKey: "OpenFirstDuplicate"), model.showsGarmin,
                    let duplicate = model.activities.first(where: { $0.needsMerge && !$0.garminActivities.isEmpty }) {
                     path = [duplicate]
+                    return
+                }
+                // `-OpenActivityNamed "Zwift Race"` opens the newest Activity with that name.
+                if let name = UserDefaults.standard.string(forKey: "OpenActivityNamed"),
+                   let activity = model.activities.first(where: { $0.name == name }) {
+                    path = [activity]
                     return
                 }
                 guard UserDefaults.standard.bool(forKey: "OpenFirstRide") else { return }

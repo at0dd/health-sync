@@ -18,21 +18,25 @@ struct HealthSyncApp: App {
     init() {
         let isSample = UserDefaults.standard.bool(forKey: "SampleData") || !HealthKitWorkoutStore.isAvailable
         let garmin: GarminConnection
+        let strava: StravaConnection
         let store: any WorkoutStore & WorkoutWriter
         if isSample {
-            // Generated sample data replaces Apple Health and Garmin, e.g. in the Simulator, which has no workouts.
+            // Generated sample data replaces Apple Health, Garmin and Strava, e.g. in the Simulator, which has no workouts.
             var sample = SampleWorkouts.generate(count: 120, endingAt: .now)
             let garminService = SampleGarminService.make(from: &sample)
             store = InMemoryWorkoutStore(sample: sample)
             garmin = Self.makeSampleGarminConnection(service: garminService)
+            strava = Self.makeSampleStravaConnection(service: SampleStravaService.make(from: sample, garmin: garminService))
         } else {
             store = HealthKitWorkoutStore()
             garmin = GarminConnection()
+            strava = StravaConnection()
         }
         _garmin = State(initialValue: garmin)
-        _strava = State(initialValue: isSample ? Self.makeSampleStravaConnection() : StravaConnection())
+        _strava = State(initialValue: strava)
         _model = State(initialValue: ActivitiesModel(
-            store: store, garmin: garmin, garminIndexURL: isSample ? nil : GarminSummaryIndex.defaultFileURL
+            store: store, garmin: garmin, garminIndexURL: isSample ? nil : GarminSummaryIndex.defaultFileURL,
+            strava: strava, stravaIndexURL: isSample ? nil : StravaSummaryIndex.defaultFileURL
         ))
         _imports = State(initialValue: ImportModel(
             store: store, garmin: garmin,
@@ -75,12 +79,14 @@ struct HealthSyncApp: App {
     }
 
     /// In sample data mode Strava's credentials and tokens are kept in memory. `-SampleStrava configured`
-    /// fakes an entered API app; `-SampleStrava connected` a connected athlete.
-    private static func makeSampleStravaConnection() -> StravaConnection {
+    /// fakes an entered API app; `-SampleStrava connected` a connected athlete, whose Strava Activities
+    /// come from `SampleStravaService`.
+    private static func makeSampleStravaConnection(service: SampleStravaService) -> StravaConnection {
         let credentials = InMemorySecretStore(), tokens = InMemorySecretStore()
         let defaults = UserDefaults(suiteName: "SampleData")!
         defaults.removeObject(forKey: "strava.revoked")
-        let connection = StravaConnection(credentialStore: credentials, tokenStore: tokens, defaults: defaults, isSample: true)
+        let connection = StravaConnection(credentialStore: credentials, tokenStore: tokens, defaults: defaults,
+                                          isSample: true, sampleService: service)
         #if DEBUG
         let mode = UserDefaults.standard.string(forKey: "SampleStrava")
         if mode == "configured" || mode == "connected" {

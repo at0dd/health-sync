@@ -211,19 +211,24 @@ struct ActivityDetailView: View {
         } else if shown.contains(where: { loaded[$0.id] == nil }) {
             VStack(spacing: 8) {
                 ProgressView()
-                if shown.contains(where: { $0.service == .garmin && loaded[$0.id] == nil }) {
-                    Text("Downloading from Garmin…").font(.footnote).foregroundStyle(.secondary)
+                let downloading = [Service.garmin, .strava].filter { service in
+                    shown.contains { $0.service == service && loaded[$0.id] == nil }
+                }
+                if !downloading.isEmpty {
+                    Text("Downloading from \(downloading.map(\.displayName).formatted(.list(type: .and)))…")
+                        .font(.footnote).foregroundStyle(.secondary)
                 }
             }
             .frame(maxWidth: .infinity)
         }
     }
 
-    /// "Garmin · Road Cycling" or "Apple Health · Garmin Connect".
+    /// "Garmin · Road Cycling", "Strava · Gravel Ride" or "Apple Health · Garmin Connect".
     private func recordTitle(_ record: ActivityRecord) -> String {
         switch record {
         case .workout(let workout): "\(Service.appleHealth.displayName) · \(workout.source.name)"
         case .garmin(let garminActivity): "\(Service.garmin.displayName) · \(garminActivity.typeName)"
+        case .strava(let stravaActivity): "\(Service.strava.displayName) · \(stravaActivity.typeName)"
         }
     }
 }

@@ -58,9 +58,10 @@ struct ActivityRow: View {
         if hasDistance { parts.append(Format.duration(summary.duration)) }
         if let watts = summary.averagePowerWatts { parts.append("\(Int(watts.rounded())) W") }
         parts.append(activity.start.formatted(date: .omitted, time: .shortened))
-        // Apple Health's Source Apps; a Garmin-only Activity says Garmin.
+        // Apple Health's Source Apps; an Activity not in Apple Health names its Services ("Garmin, Strava").
         let apps = activity.workouts.map(\.source.name).uniqued()
-        parts.append(apps.isEmpty ? SourceApp.garmin.name : apps.joined(separator: ", "))
+        let services = activity.services.filter { $0 != .appleHealth }.map(\.displayName)
+        parts.append((apps.isEmpty ? services : apps).joined(separator: ", "))
         return parts.joined(separator: " · ")
     }
 }
@@ -91,6 +92,7 @@ extension Service {
         switch self {
         case .appleHealth: "heart.fill"
         case .garmin: "g.circle.fill"
+        case .strava: "s.circle.fill"
         }
     }
 
@@ -98,6 +100,7 @@ extension Service {
         switch self {
         case .appleHealth: .pink
         case .garmin: .blue
+        case .strava: StravaSettingsView.stravaOrange
         }
     }
 }

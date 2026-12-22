@@ -1,14 +1,16 @@
 import Foundation
 
-/// One record of an Activity in one Service: a Workout in Apple Health or a Garmin Activity.
+/// One record of an Activity in one Service: a Workout in Apple Health, a Garmin Activity or a Strava Activity.
 public enum ActivityRecord: Sendable, Hashable, Identifiable {
     case workout(WorkoutSummary)
     case garmin(GarminActivity)
+    case strava(StravaActivity)
 
     public var id: String {
         switch self {
         case .workout(let workout): "health:\(workout.id.uuidString)"
         case .garmin(let activity): "garmin:\(activity.id)"
+        case .strava(let activity): "strava:\(activity.id)"
         }
     }
 
@@ -16,6 +18,7 @@ public enum ActivityRecord: Sendable, Hashable, Identifiable {
         switch self {
         case .workout(let workout): workout
         case .garmin(let activity): activity.summary
+        case .strava(let activity): activity.summary
         }
     }
 
@@ -23,19 +26,22 @@ public enum ActivityRecord: Sendable, Hashable, Identifiable {
         switch self {
         case .workout: .appleHealth
         case .garmin: .garmin
+        case .strava: .strava
         }
     }
 }
 
-/// Where a record lives. Strava joins in M3.
+/// Where a record lives.
 public enum Service: String, CaseIterable, Codable, Sendable, Hashable {
     case appleHealth
     case garmin
+    case strava
 
     public var displayName: String {
         switch self {
         case .appleHealth: "Apple Health"
         case .garmin: "Garmin"
+        case .strava: "Strava"
         }
     }
 }
@@ -56,9 +62,10 @@ public struct Activity: Sendable, Hashable, Identifiable {
     public var summary: WorkoutSummary { primary.summary }
     public var start: Date { records.map(\.summary.start).min()! }
 
-    /// The Garmin name when there is one ("Morning Ride"), otherwise the type ("Indoor Cycling").
+    /// The Garmin or Strava name when there is one ("Morning Ride"), otherwise the type ("Indoor Cycling").
     public var name: String {
-        garminActivities.first.map(\.name).flatMap { $0.isEmpty ? nil : $0 } ?? summary.typeName
+        let names = garminActivities.map(\.name) + stravaActivities.map(\.name)
+        return names.first { !$0.isEmpty } ?? summary.typeName
     }
 
     public var workouts: [WorkoutSummary] {
@@ -67,6 +74,10 @@ public struct Activity: Sendable, Hashable, Identifiable {
 
     public var garminActivities: [GarminActivity] {
         records.compactMap { if case .garmin(let activity) = $0 { activity } else { nil } }
+    }
+
+    public var stravaActivities: [StravaActivity] {
+        records.compactMap { if case .strava(let activity) = $0 { activity } else { nil } }
     }
 
     /// Each Service holding a copy, in a fixed order.
@@ -110,12 +121,13 @@ public struct Activity: Sendable, Hashable, Identifiable {
     }
 
     /// Garmin Activities first (the FIT file is the richest record, and Merge Priority puts it first),
-    /// then Workouts with power, then heart rate, then the longest.
+    /// then Workouts, then Strava (rebuilt from streams, and last in Merge Priority); within each,
+    /// those with power, then heart rate, then the longest.
     static func isPreferred(_ a: ActivityRecord, _ b: ActivityRecord) -> Bool {
         func rank(_ record: ActivityRecord) -> (Int, Int, Int, TimeInterval, String) {
             let summary = record.summary
             return (
-                record.service == .garmin ? 0 : 1,
+                serviceRank(record.service),
                 summary.averagePowerWatts == nil ? 1 : 0,
                 summary.averageHeartRate == nil ? 1 : 0,
                 -summary.duration,
@@ -123,5 +135,13 @@ public struct Activity: Sendable, Hashable, Identifiable {
             )
         }
         return rank(a) < rank(b)
+    }
+
+    private static func serviceRank(_ service: Service) -> Int {
+        switch service {
+        case .garmin: 0
+        case .appleHealth: 1
+        case .strava: 2
+        }
     }
 }

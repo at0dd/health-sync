@@ -14,7 +14,8 @@ struct RouteThumbnail: View {
     @State private var hasNoRoute = false
 
     /// Garmin Activities have no route until their FIT file is downloaded, which the list never does.
-    private var canLoadRoute: Bool { !workout.isIndoor && workout.source != .garmin }
+    /// Only Apple Health routes load for thumbnails: Garmin's and Strava's would need a download per row.
+    private var canLoadRoute: Bool { !workout.isIndoor && workout.source != .garmin && workout.source != .strava }
 
     var body: some View {
         ZStack {

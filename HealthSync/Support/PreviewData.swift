@@ -10,7 +10,10 @@ extension ActivitiesModel {
         ActivitiesModel(
             store: InMemoryWorkoutStore(sample: .generate(count: 40, endingAt: .now)),
             garmin: GarminConnection(secretStore: InMemorySecretStore(), defaults: UserDefaults(suiteName: "Preview")!),
-            garminIndexURL: nil
+            garminIndexURL: nil,
+            strava: StravaConnection(credentialStore: InMemorySecretStore(), tokenStore: InMemorySecretStore(),
+                                     defaults: UserDefaults(suiteName: "Preview")!, isSample: true),
+            stravaIndexURL: nil
         )
     }
 }
