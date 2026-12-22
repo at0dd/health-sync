@@ -18,7 +18,7 @@ struct RootView: View {
                 Tab("Transfers", systemImage: "arrow.left.arrow.right", value: AppRouter.Tab.transfers) {
                     TransfersView()
                 }
-                .badge(garmin.status().needsAttention || imports.garminConnectStillSyncing ? Text("!") : nil)
+                .badge(garmin.status().needsAttention || imports.garminConnectStillSyncing || imports.hasFailures ? Text("!") : nil)
                 Tab("Settings", systemImage: "gearshape", value: .settings) {
                     SettingsView()
                 }

@@ -27,7 +27,6 @@ final class ImportModel {
     private var queue: ImportQueue?
     private var runTask: Task<Void, Never>?
     private var retryTask: Task<Void, Never>?
-    private var hasLoadedQueue = false
 
     /// After Garmin rate-limits an Import, wait this long before trying again by itself.
     static let rateLimitPause: Duration = .seconds(5 * 60)
@@ -43,8 +42,10 @@ final class ImportModel {
     }
 
     var hasPending: Bool { state.hasPending }
-    var total: Int { state.items.count }
-    var finishedCount: Int { state.items.count - state.pending.count }
+    /// A Transfer in the history has rides that couldn't be imported.
+    var hasFailures: Bool { state.hasFailures }
+    var total: Int { state.running.reduce(0) { $0 + $1.items.count } }
+    var finishedCount: Int { total - state.pending.count }
     /// The Activity being imported now.
     var current: GarminActivity? { isRunning ? state.pending.first?.activity : nil }
 
@@ -55,11 +56,7 @@ final class ImportModel {
         let service: any GarminActivityService = garmin.activityService() ?? UnavailableGarmin()
         let queue = ImportQueue(service: service, writer: store, staging: staging, fileURL: queueURL)
         self.queue = queue
-        // A finished Import's result is shown only until the app closes.
-        if !hasLoadedQueue {
-            hasLoadedQueue = true
-            if await !queue.state.hasPending { await queue.clearFinished() }
-        }
+        await queue.removeExpired()
         state = await queue.state
         pause = nil
         resume()
@@ -115,11 +112,26 @@ final class ImportModel {
         pause = nil
     }
 
-    /// Clears a finished Import's results from the Transfers tab. Does nothing while one is running.
-    func clearFinished() async {
-        guard !state.hasPending else { return }
-        await queue?.clearFinished()
-        if let queue { state = await queue.state }
+    /// Tries a Transfer's failed rides again: those in `itemIDs`, or all of them.
+    func retry(_ transfer: ImportQueue.Transfer, itemIDs: Set<Int64>? = nil) async {
+        guard let queue else { return }
+        await queue.retry(transfer.id, itemIDs: itemIDs)
+        state = await queue.state
+        resume()
+    }
+
+    /// Removes a finished Transfer from the history.
+    func remove(_ transfer: ImportQueue.Transfer) async {
+        guard let queue else { return }
+        await queue.remove(transfer.id)
+        state = await queue.state
+    }
+
+    /// Removes every finished Transfer from the history.
+    func clearHistory() async {
+        guard let queue else { return }
+        await queue.removeHistory()
+        state = await queue.state
     }
 
     // MARK: - Preview

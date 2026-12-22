@@ -7,6 +7,7 @@ import HealthStore
 /// Runs an approved Import: for each Garmin Activity, download its FIT file into Staging,
 /// read it, save the Workout to Apple Health, then delete the staged file.
 ///
+/// Each approved Import is a Transfer; finished Transfers stay as history until removed.
 /// The queue is saved after every step, so an Import interrupted by the app closing picks up
 /// where it stopped on the next run. It pauses, rather than failing items, for problems that
 /// affect every item: a rejected Garmin key, Garmin rate limits, a locked iPhone or missing permission.
@@ -23,18 +24,44 @@ public actor ImportQueue {
         public var id: Int64 { activity.id }
     }
 
-    public struct State: Codable, Sendable, Hashable {
-        public var items: [Item] = []
+    /// One approved Import: the Activities chosen in one Preview, kept as history after it finishes.
+    public struct Transfer: Codable, Sendable, Hashable, Identifiable {
+        public var id: UUID
+        public var created: Date
+        public var items: [Item]
 
-        public init(items: [Item] = []) {
+        public init(id: UUID = UUID(), created: Date, items: [Item]) {
+            self.id = id
+            self.created = created
             self.items = items
         }
 
         public var pending: [Item] { items.filter { $0.status == .pending } }
-        public var importedCount: Int { items.filter { $0.status == .imported }.count }
+        public var imported: [Item] { items.filter { $0.status == .imported } }
         public var failed: [Item] { items.filter { if case .failed = $0.status { true } else { false } } }
         public var hasPending: Bool { items.contains { $0.status == .pending } }
+        public var hasFailures: Bool { !failed.isEmpty }
+    }
+
+    public struct State: Codable, Sendable, Hashable {
+        /// Oldest first; Transfers run in this order.
+        public var transfers: [Transfer] = []
+
+        public init(transfers: [Transfer] = []) {
+            self.transfers = transfers
+        }
+
+        public var items: [Item] { transfers.flatMap(\.items) }
+        public var pending: [Item] { items.filter { $0.status == .pending } }
+        public var importedCount: Int { items.filter { $0.status == .imported }.count }
+        public var failed: [Item] { transfers.flatMap(\.failed) }
+        public var hasPending: Bool { transfers.contains(where: \.hasPending) }
+        public var hasFailures: Bool { transfers.contains(where: \.hasFailures) }
         public var queuedIDs: Set<Int64> { Set(pending.map(\.id)) }
+        /// Transfers still importing.
+        public var running: [Transfer] { transfers.filter(\.hasPending) }
+        /// Finished Transfers, newest first.
+        public var history: [Transfer] { transfers.filter { !$0.hasPending }.reversed() }
     }
 
     public enum Pause: Sendable, Hashable {
@@ -81,24 +108,62 @@ public actor ImportQueue {
         URL.applicationSupportDirectory.appending(path: "ImportQueue.json")
     }
 
-    /// Adds approved Activities. Results of a finished earlier Import are cleared first.
-    public func enqueue(_ activities: [GarminActivity]) {
-        if !state.hasPending { state.items = [] }
-        let known = Set(state.items.map(\.id))
-        state.items += activities.filter { !known.contains($0.id) }.map { Item(activity: $0, status: .pending) }
-        save()
+    /// Finished Transfers without failures are dropped from the history after this long.
+    public static let historyLifetime: TimeInterval = 90 * 86_400
+
+    /// Adds approved Activities as a new Transfer. An Activity that failed in an earlier
+    /// Transfer is tried again here, so its old failure is dropped.
+    public func enqueue(_ activities: [GarminActivity], now: Date = .now) {
+        let queued = state.queuedIDs
+        let new = activities.filter { !queued.contains($0.id) }
+        guard !new.isEmpty else { return }
+        let ids = Set(new.map(\.id))
+        for index in state.transfers.indices {
+            state.transfers[index].items.removeAll { ids.contains($0.id) }
+        }
+        state.transfers.removeAll { $0.items.isEmpty }
+        state.transfers.append(Transfer(created: now, items: new.map { Item(activity: $0, status: .pending) }))
+        removeExpired(now: now)
     }
 
     /// Drops everything still waiting, and its staged files. Already imported Workouts stay in Apple Health.
     public func cancelPending() {
         for item in state.pending { staging.removeGarminFIT(item.id) }
-        state.items.removeAll { $0.status == .pending }
+        for index in state.transfers.indices {
+            state.transfers[index].items.removeAll { $0.status == .pending }
+        }
+        state.transfers.removeAll { $0.items.isEmpty }
         save()
     }
 
-    /// Clears the finished Import's results from the Transfers tab.
-    public func clearFinished() {
-        state.items.removeAll { $0.status != .pending }
+    /// Tries failed Activities of a Transfer again: those in `itemIDs`, or all of them.
+    public func retry(_ transferID: UUID, itemIDs: Set<Int64>? = nil) {
+        guard let index = state.transfers.firstIndex(where: { $0.id == transferID }) else { return }
+        for item in state.transfers[index].items.indices {
+            guard case .failed = state.transfers[index].items[item].status else { continue }
+            if let itemIDs, !itemIDs.contains(state.transfers[index].items[item].id) { continue }
+            state.transfers[index].items[item].status = .pending
+        }
+        save()
+    }
+
+    /// Removes a finished Transfer from the history. Its Workouts stay in Apple Health.
+    public func remove(_ transferID: UUID) {
+        state.transfers.removeAll { $0.id == transferID && !$0.hasPending }
+        save()
+    }
+
+    /// Removes every finished Transfer from the history.
+    public func removeHistory() {
+        state.transfers.removeAll { !$0.hasPending }
+        save()
+    }
+
+    /// Drops finished Transfers without failures older than `historyLifetime`.
+    public func removeExpired(now: Date = .now) {
+        state.transfers.removeAll {
+            !$0.hasPending && !$0.hasFailures && now.timeIntervalSince($0.created) > Self.historyLifetime
+        }
         save()
     }
 
@@ -109,23 +174,30 @@ public actor ImportQueue {
         isRunning = true
         defer { isRunning = false }
 
-        while let index = state.items.firstIndex(where: { $0.status == .pending }) {
+        while let (transfer, index) = nextPending() {
             if Task.isCancelled { return .cancelled }
-            let activity = state.items[index].activity
+            let activity = state.transfers[transfer].items[index].activity
             do {
                 try await importActivity(activity)
-                state.items[index].status = .imported
+                state.transfers[transfer].items[index].status = .imported
             } catch is CancellationError {
                 return .cancelled
             } catch let pause as PauseError {
                 return .paused(pause.reason)
             } catch {
-                state.items[index].status = .failed(error.localizedDescription)
+                state.transfers[transfer].items[index].status = .failed(error.localizedDescription)
             }
             save()
             await progress(state)
         }
         return .finished
+    }
+
+    private func nextPending() -> (Int, Int)? {
+        for (transfer, value) in state.transfers.enumerated() {
+            if let index = value.items.firstIndex(where: { $0.status == .pending }) { return (transfer, index) }
+        }
+        return nil
     }
 
     private struct PauseError: Error {

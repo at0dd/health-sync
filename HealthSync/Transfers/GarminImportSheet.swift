@@ -130,7 +130,7 @@ struct ImportPreviewView: View {
                             get: { selected.contains(activity.id) },
                             set: { if $0 { selected.insert(activity.id) } else { selected.remove(activity.id) } }
                         )) {
-                            PreviewRow(activity: activity, units: activities.units)
+                            GarminActivityRow(activity: activity, units: activities.units)
                         }
                     }
                 } header: {
@@ -151,7 +151,7 @@ struct ImportPreviewView: View {
                 Section {
                     ForEach(preview.duplicates) { duplicate in
                         VStack(alignment: .leading, spacing: 2) {
-                            PreviewRow(activity: duplicate.activity, units: activities.units)
+                            GarminActivityRow(activity: duplicate.activity, units: activities.units)
                             Text("In Apple Health from \(duplicate.workouts.map(\.source.name).uniqued().formatted(.list(type: .and)))")
                                 .font(.caption)
                                 .foregroundStyle(.orange)
@@ -167,7 +167,7 @@ struct ImportPreviewView: View {
                 Section("Skipped · \(preview.skipped.count)") {
                     ForEach(preview.skipped) { skipped in
                         VStack(alignment: .leading, spacing: 2) {
-                            PreviewRow(activity: skipped.activity, units: activities.units)
+                            GarminActivityRow(activity: skipped.activity, units: activities.units)
                             Text(skipped.reason.message)
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
@@ -223,7 +223,8 @@ struct ImportPreviewView: View {
     }
 }
 
-private struct PreviewRow: View {
+/// A Garmin Activity's name, date, distance and duration.
+struct GarminActivityRow: View {
     let activity: GarminActivity
     let units: UnitPreferences
 

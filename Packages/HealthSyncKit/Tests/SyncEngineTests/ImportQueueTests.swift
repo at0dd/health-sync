@@ -155,4 +155,82 @@ final class FakeGarmin: GarminActivityService, @unchecked Sendable {
         #expect(await queue.state.items.isEmpty)
         #expect(staging.garminFIT(1) == nil)
     }
+
+    @Test func eachImportIsKeptAsATransfer() async throws {
+        let garmin = FakeGarmin()
+        garmin.files = [1: try fit(for: ride(1)), 2: try fit(for: ride(2))]
+        let queue = makeQueue(garmin, InMemoryWorkoutStore())
+        await queue.enqueue([ride(1)], now: start)
+        _ = await queue.run()
+        await queue.enqueue([ride(2)], now: start + 60)
+        #expect(await queue.state.running.map { $0.items.map(\.id) } == [[2]])
+        _ = await queue.run()
+
+        let history = await queue.state.history
+        #expect(history.map { $0.items.map(\.id) } == [[2], [1]])  // newest first
+        #expect(history.allSatisfy { $0.imported.count == 1 })
+    }
+
+    @Test func retriesFailedRidesInTheirTransfer() async throws {
+        let garmin = FakeGarmin()
+        garmin.files = [2: try fit(for: ride(2))]
+        garmin.errors = [1: GarminError.http(status: 500)]
+        let queue = makeQueue(garmin, InMemoryWorkoutStore())
+        await queue.enqueue([ride(1), ride(2)])
+        _ = await queue.run()
+        let transfer = try #require(await queue.state.history.first)
+        #expect(transfer.failed.map(\.id) == [1] && transfer.hasFailures)
+
+        garmin.files[1] = try fit(for: ride(1))
+        await queue.retry(transfer.id)
+        #expect(await queue.state.queuedIDs == [1])
+        #expect(await queue.run() == .finished)
+        let retried = try #require(await queue.state.history.first)
+        #expect(retried.id == transfer.id && retried.imported.count == 2 && !retried.hasFailures)
+    }
+
+    @Test func importingAFailedRideAgainDropsTheOldFailure() async throws {
+        let garmin = FakeGarmin()
+        garmin.errors = [1: GarminError.http(status: 500)]
+        let queue = makeQueue(garmin, InMemoryWorkoutStore())
+        await queue.enqueue([ride(1)])
+        _ = await queue.run()
+        #expect(await queue.state.hasFailures)
+
+        garmin.files[1] = try fit(for: ride(1))
+        await queue.enqueue([ride(1)])
+        _ = await queue.run()
+        let transfers = await queue.state.transfers
+        #expect(transfers.count == 1 && transfers[0].imported.map(\.id) == [1])
+    }
+
+    @Test func removesHistoryButNotRunningTransfers() async throws {
+        let garmin = FakeGarmin()
+        garmin.files = [1: try fit(for: ride(1)), 2: try fit(for: ride(2))]
+        let queue = makeQueue(garmin, InMemoryWorkoutStore())
+        await queue.enqueue([ride(1)])
+        _ = await queue.run()
+        let finished = try #require(await queue.state.history.first)
+        await queue.enqueue([ride(2)])
+        let running = try #require(await queue.state.running.first)
+
+        await queue.remove(running.id)
+        await queue.removeHistory()
+        #expect(await queue.state.transfers.map(\.id) == [running.id])
+        #expect(finished.id != running.id)
+    }
+
+    @Test func oldHistoryExpiresUnlessSomethingFailed() async throws {
+        let garmin = FakeGarmin()
+        garmin.files = [1: try fit(for: ride(1))]
+        garmin.errors = [2: GarminError.http(status: 500)]
+        let queue = makeQueue(garmin, InMemoryWorkoutStore())
+        await queue.enqueue([ride(1)], now: start)
+        await queue.enqueue([ride(2)], now: start)
+        _ = await queue.run()
+
+        await queue.removeExpired(now: start + ImportQueue.historyLifetime + 1)
+        let left = await queue.state.history
+        #expect(left.count == 1 && left[0].failed.map(\.id) == [2])
+    }
 }

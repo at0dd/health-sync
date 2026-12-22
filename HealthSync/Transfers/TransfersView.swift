@@ -1,6 +1,7 @@
 import SwiftUI
+import SyncEngine
 
-/// Imports and their progress, plus warnings about the Garmin key and Garmin Connect's own sync.
+/// Imports, their progress and history, plus warnings about the Garmin key and Garmin Connect's own sync.
 /// Uploads, Auto-Sync, duplicates to review and the Cleanup Checklist arrive in later milestones.
 struct TransfersView: View {
     @Environment(GarminConnection.self) private var garmin
@@ -8,9 +9,10 @@ struct TransfersView: View {
     @Environment(AppRouter.self) private var router
     @State private var showingKeySheet = false
     @State private var showingImport = false
+    @State private var path: [UUID] = []
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             List {
                 if garmin.status().needsAttention {
                     Section {
@@ -24,8 +26,8 @@ struct TransfersView: View {
                 }
                 Section {
                     if garmin.hasKey {
-                        if !imports.state.items.isEmpty {
-                            ImportStatus()
+                        if imports.hasPending {
+                            ImportProgress()
                         }
                         Button("Import from Garmin", systemImage: "arrow.down.circle") { showingImport = true }
                             .disabled(imports.hasPending || garmin.activityService() == nil)
@@ -41,72 +43,112 @@ struct TransfersView: View {
                         Text("Choose a date range, check what will be imported, then save it to Apple Health. Imports run while HealthSync is open and continue next time if interrupted.")
                     }
                 }
+
+                let history = imports.state.history
+                if !history.isEmpty {
+                    Section {
+                        ForEach(history) { transfer in
+                            NavigationLink(value: transfer.id) {
+                                TransferRow(transfer: transfer)
+                            }
+                            .swipeActions {
+                                Button("Clear", systemImage: "xmark", role: .destructive) {
+                                    Task { await imports.remove(transfer) }
+                                }
+                            }
+                        }
+                    } header: {
+                        HStack {
+                            Text("History")
+                            Spacer()
+                            Button("Clear All") { Task { await imports.clearHistory() } }
+                                .font(.subheadline)
+                                .textCase(nil)
+                        }
+                    } footer: {
+                        Text("Clearing removes an import from this list. Its workouts stay in Apple Health. Imports without problems are cleared after 90 days.")
+                    }
+                }
             }
             .navigationTitle("Transfers")
+            .navigationDestination(for: UUID.self) { id in
+                TransferDetailView(transferID: id)
+            }
             .sheet(isPresented: $showingKeySheet) { GarminKeySheet() }
             .sheet(isPresented: $showingImport) { GarminImportSheet() }
             .task { await imports.checkGarminConnectSync() }
-            // A finished Import's result stays until the user leaves this tab.
-            .onDisappear { Task { await imports.clearFinished() } }
             #if DEBUG
-            .onAppear { if UserDefaults.standard.bool(forKey: "ShowImportPreview") && imports.state.items.isEmpty { showingImport = true } }
+            .onAppear { if UserDefaults.standard.bool(forKey: "ShowImportPreview") && imports.state.transfers.isEmpty { showingImport = true } }
+            .onChange(of: imports.state.history.first?.id) { _, id in
+                if UserDefaults.standard.bool(forKey: "OpenLatestTransfer"), let id { path = [id] }
+            }
             #endif
         }
     }
 }
 
-/// Progress of the current Import, why it paused, or how the last one went.
-private struct ImportStatus: View {
+/// One finished Import in the history.
+private struct TransferRow: View {
+    let transfer: ImportQueue.Transfer
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: transfer.hasFailures ? "exclamationmark.circle.fill" : "checkmark.circle.fill")
+                .font(.title2)
+                .foregroundStyle(transfer.hasFailures ? .orange : .green)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Garmin → Apple Health")
+                    .font(.headline)
+                Text(summary)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                if transfer.hasFailures {
+                    Text("\(transfer.failed.count) couldn't be imported")
+                        .font(.subheadline)
+                        .foregroundStyle(.orange)
+                }
+            }
+        }
+        .padding(.vertical, 2)
+    }
+
+    private var summary: String {
+        let count = transfer.imported.count
+        return "\(count) \(count == 1 ? "ride" : "rides") imported · \(transfer.created.formatted(date: .abbreviated, time: .shortened))"
+    }
+}
+
+/// Progress of the running Import, or why it paused.
+private struct ImportProgress: View {
     @Environment(ImportModel.self) private var imports
     @Environment(GarminConnection.self) private var garmin
     @State private var confirmingCancel = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            if imports.hasPending {
-                Text("Importing \(imports.finishedCount) of \(imports.total)")
-                    .font(.headline)
-                ProgressView(value: Double(imports.finishedCount), total: Double(max(imports.total, 1)))
-                if let pause = imports.pause {
-                    Label(pause.message, systemImage: "pause.circle.fill")
-                        .font(.subheadline)
-                        .foregroundStyle(.orange)
-                } else if let current = imports.current {
-                    Text("\(current.name.isEmpty ? current.typeName : current.name) · \(current.start.formatted(date: .abbreviated, time: .omitted))")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                } else if garmin.activityService() == nil {
-                    Text("Paused until Garmin is connected again.")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                }
-                HStack {
-                    if imports.pause != nil, imports.pause != .keyRejected {
-                        Button("Try Again") { imports.resume() }
-                            .buttonStyle(.glass)
-                    }
-                    Button("Stop Import", role: .destructive) { confirmingCancel = true }
+            Text("Importing \(imports.finishedCount) of \(imports.total)")
+                .font(.headline)
+            ProgressView(value: Double(imports.finishedCount), total: Double(max(imports.total, 1)))
+            if let pause = imports.pause {
+                Label(pause.message, systemImage: "pause.circle.fill")
+                    .font(.subheadline)
+                    .foregroundStyle(.orange)
+            } else if let current = imports.current {
+                Text("\(current.name.isEmpty ? current.typeName : current.name) · \(current.start.formatted(date: .abbreviated, time: .omitted))")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            } else if garmin.activityService() == nil {
+                Text("Paused until Garmin is connected again.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+            HStack {
+                if imports.pause != nil, imports.pause != .keyRejected {
+                    Button("Try Again") { imports.resume() }
                         .buttonStyle(.glass)
                 }
-            } else {
-                Label("Imported \(imports.state.importedCount) \(imports.state.importedCount == 1 ? "activity" : "activities") to Apple Health",
-                      systemImage: "checkmark.circle.fill")
-                    .font(.headline)
-                    .foregroundStyle(.green)
-                let failed = imports.state.failed
-                if !failed.isEmpty {
-                    DisclosureGroup("\(failed.count) couldn't be imported") {
-                        ForEach(failed) { item in
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(item.activity.name.isEmpty ? item.activity.typeName : item.activity.name)
-                                if case .failed(let message) = item.status {
-                                    Text(message).font(.caption).foregroundStyle(.secondary)
-                                }
-                            }
-                        }
-                    }
-                    .foregroundStyle(.orange)
-                }
+                Button("Stop Import", role: .destructive) { confirmingCancel = true }
+                    .buttonStyle(.glass)
             }
         }
         .padding(.vertical, 4)
