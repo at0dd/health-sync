@@ -316,7 +316,13 @@ private struct ComparisonTable: View {
     private struct Row: Identifiable {
         var id: String { title }
         var title: String
+        /// Why a record can't have this figure at all, shown as a note under the table.
+        var unavailable: (ActivityRecord) -> String? = { _ in nil }
         var value: (WorkoutSummary) -> String?
+    }
+
+    private static func stravaHasNoEnergy(_ record: ActivityRecord) -> String? {
+        if case .strava = record { "Strava doesn't include energy in the activity details it gives other apps." } else { nil }
     }
 
     private var rows: [Row] {
@@ -325,7 +331,7 @@ private struct ComparisonTable: View {
             Row(title: "Duration") { Format.duration($0.duration) },
             Row(title: "Distance") { s in s.distanceMeters.flatMap { $0 > 0 ? Format.distance(meters: $0, units: units) : nil } },
             Row(title: "Avg Speed") { s in s.distanceMeters.flatMap { $0 > 0 && s.duration > 0 ? Format.speed(metersPerSecond: $0 / s.duration, units: units) : nil } },
-            Row(title: "Energy") { $0.activeEnergyKilocalories.map { Format.energy(kilocalories: $0, units: units) } },
+            Row(title: "Energy", unavailable: Self.stravaHasNoEnergy) { $0.activeEnergyKilocalories.map { Format.energy(kilocalories: $0, units: units) } },
             Row(title: "Avg Heart Rate") { $0.averageHeartRate.map { "\(Int($0.rounded())) bpm" } },
             Row(title: "Max Heart Rate") { $0.maximumHeartRate.map { "\(Int($0.rounded())) bpm" } },
             Row(title: "Avg Power") { $0.averagePowerWatts.map { "\(Int($0.rounded())) W" } },
@@ -336,29 +342,40 @@ private struct ComparisonTable: View {
 
     var body: some View {
         let visible = rows.filter { row in records.contains { row.value($0.summary) != nil } }
-        ScrollView(.horizontal, showsIndicators: false) {
-            Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 10) {
-                GridRow {
-                    Color.clear.gridCellUnsizedAxes([.horizontal, .vertical])
-                    ForEach(records) { record in
-                        Text(RecordStyle.label(record))
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(color(record))
-                    }
-                }
-                Divider()
-                ForEach(visible) { row in
+        let notes = visible.flatMap { row in
+            records.filter { row.value($0.summary) == nil }.compactMap(row.unavailable)
+        }.uniqued()
+        VStack(alignment: .leading, spacing: 10) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 10) {
                     GridRow {
-                        Text(row.title)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                        Color.clear.gridCellUnsizedAxes([.horizontal, .vertical])
                         ForEach(records) { record in
-                            Text(row.value(record.summary) ?? "—")
-                                .font(.subheadline.monospacedDigit())
-                                .foregroundStyle(row.value(record.summary) == nil ? .tertiary : .primary)
+                            Text(RecordStyle.label(record))
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(color(record))
+                        }
+                    }
+                    Divider()
+                    ForEach(visible) { row in
+                        GridRow {
+                            Text(row.title)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            ForEach(records) { record in
+                                let value = row.value(record.summary)
+                                Text(value ?? (row.unavailable(record) == nil ? "—" : "N/A"))
+                                    .font(.subheadline.monospacedDigit())
+                                    .foregroundStyle(value == nil ? .tertiary : .primary)
+                            }
                         }
                     }
                 }
+            }
+            ForEach(notes, id: \.self) { note in
+                Text("N/A: \(note)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
         }
     }
