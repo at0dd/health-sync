@@ -78,11 +78,15 @@ struct GarminSettingsView: View {
                 Label("Key expired \(expiryText)", systemImage: "xmark.octagon.fill")
                     .foregroundStyle(.red)
             case .expiringSoon(let days):
-                Label("Key expires \(expiryText) (\(daysText(days)))", systemImage: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.orange)
+                Label {
+                    expiryLines(days: days)
+                } icon: {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                }
+                .foregroundStyle(.orange)
             case .connected(let days):
                 Label {
-                    Text(days.map { "Key expires \(expiryText) (\(daysText($0)))" } ?? "Connected")
+                    if let days { expiryLines(days: days) } else { Text("Connected") }
                 } icon: {
                     Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
                 }
@@ -98,8 +102,18 @@ struct GarminSettingsView: View {
         garmin.expiry?.expiresOn.formatted(date: .abbreviated, time: .omitted) ?? ""
     }
 
+    /// Date on the first line, countdown on its own line, so the countdown never splits when it wraps.
+    private func expiryLines(days: Int) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("Key expires \(expiryText)")
+            Text(daysText(days))
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+        }
+    }
+
     private func daysText(_ days: Int) -> String {
-        days == 1 ? "in 1 day" : "in \(days) days"
+        days == 1 ? "In 1 day" : "In \(days) days"
     }
 
     private func test() async {
