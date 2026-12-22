@@ -37,7 +37,7 @@ struct MergePriorityView: View {
 
     private func name(_ entry: String) -> String {
         if entry == MergePriority.garmin { return "Garmin (FIT file)" }
-        if entry == MergePriority.strava { return "Strava (rebuilt from streams)" }
+        if entry == MergePriority.strava { return Service.strava.displayName }
         return activities.sourceApps.first { $0.bundleIdentifier == entry }?.name ?? entry
     }
 
