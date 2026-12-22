@@ -1,7 +1,7 @@
 import Core
 import Foundation
 
-/// What the app needs from Strava to show Strava Activities. `StravaClient` is the live one;
+/// What the app needs from Strava: its Activities, and uploads to it. `StravaClient` is the live one;
 /// sample data mode supplies generated activities instead.
 public protocol StravaActivityService: Sendable {
     /// Activities that started between `after` and `before`, `perPage` at a time.
@@ -9,6 +9,10 @@ public protocol StravaActivityService: Sendable {
     /// The Activity's per-second data, rebuilt into Measurements and a route, plus its energy, which
     /// only Strava's single-activity request includes. Strava's API doesn't return original files.
     func recording(of activity: StravaActivity) async throws -> StravaRecording
+    /// Sends a FIT file to become a new Strava Activity.
+    func upload(_ upload: StravaUpload) async throws -> StravaUploadStatus
+    /// Where an upload stands.
+    func uploadStatus(id: Int64) async throws -> StravaUploadStatus
 }
 
 /// A Strava Activity's Measurements and route, from its streams, and its energy.

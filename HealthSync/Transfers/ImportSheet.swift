@@ -1,9 +1,24 @@
 import Core
 import SwiftUI
 
-/// Transfers › Import from Garmin or Strava: choose a date range, then review the Preview and import.
+/// What a button in Transfers starts.
+enum TransferAction: String, Identifiable {
+    case importGarmin, importStrava, uploadStrava
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .importGarmin: "Import from Garmin"
+        case .importStrava: "Import from Strava"
+        case .uploadStrava: "Upload to Strava"
+        }
+    }
+}
+
+/// Transfers › Import from Garmin or Strava, or Upload to Strava: choose a date range, then review the Preview and start.
 struct ImportSheet: View {
-    let service: Service
+    let action: TransferAction
     @Environment(\.dismiss) private var dismiss
     @State private var range = ImportRange.last30Days
     @State private var customStart = Calendar.current.date(byAdding: .month, value: -1, to: .now)!
@@ -24,12 +39,20 @@ struct ImportSheet: View {
                         DatePicker("To", selection: $customEnd, in: customStart...Date.now, displayedComponents: .date)
                     }
                 } header: {
-                    Text("Import \(service.displayName) Activities From")
+                    switch action {
+                    case .importGarmin: Text("Import Garmin Activities From")
+                    case .importStrava: Text("Import Strava Activities From")
+                    case .uploadStrava: Text("Upload Workouts From")
+                    }
                 } footer: {
-                    Text("Next, you'll see what will be imported before anything is saved to Apple Health.")
+                    if action == .uploadStrava {
+                        Text("Next, you'll see what will be uploaded before anything is sent to Strava.")
+                    } else {
+                        Text("Next, you'll see what will be imported before anything is saved to Apple Health.")
+                    }
                 }
             }
-            .navigationTitle("Import from \(service.displayName)")
+            .navigationTitle(action.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel", role: .cancel) { dismiss() } }
@@ -39,15 +62,15 @@ struct ImportSheet: View {
             }
             .navigationDestination(isPresented: $showingPreview) {
                 let interval = range.interval(customStart: customStart, customEnd: customEnd)
-                if service == .strava {
-                    StravaImportPreviewView(range: interval) { dismiss() }
-                } else {
-                    ImportPreviewView(range: interval) { dismiss() }
+                switch action {
+                case .importGarmin: ImportPreviewView(range: interval) { dismiss() }
+                case .importStrava: StravaImportPreviewView(range: interval) { dismiss() }
+                case .uploadStrava: StravaUploadPreviewView(range: interval) { dismiss() }
                 }
             }
             #if DEBUG
             .onAppear {
-                if UserDefaults.standard.bool(forKey: "ShowImportPreview") || UserDefaults.standard.bool(forKey: "ShowStravaImportPreview") {
+                if ["ShowImportPreview", "ShowStravaImportPreview", "ShowStravaUploadPreview"].contains(where: UserDefaults.standard.bool(forKey:)) {
                     showingPreview = true
                 }
             }
@@ -100,6 +123,8 @@ struct ImportPreviewView: View {
     @State private var selectedMerges: Set<Int64> = []
     /// Merges whose sources the user changed, by Garmin activity ID.
     @State private var editedMerges: [Int64: MergeRequest] = [:]
+    /// Upload the selected New Activities Strava doesn't have yet, too.
+    @State private var alsoUpload = false
     @State private var isStarting = false
     @State private var startError: String?
 
@@ -170,6 +195,19 @@ struct ImportPreviewView: View {
                     Text("Saved to Apple Health with heart rate, power, cadence, speed and route. Names stay in HealthSync.")
                 }
             }
+            if let onStrava = preview.onStrava, !preview.new.isEmpty {
+                let missing = preview.new.count - onStrava.count
+                Section {
+                    Toggle("Also Upload to Strava", isOn: $alsoUpload)
+                        .disabled(missing == 0)
+                } footer: {
+                    if missing == 0 {
+                        Text("Strava already has all of these rides.")
+                    } else {
+                        Text("Sends Garmin's original file of each selected ride Strava doesn't have yet\(onStrava.isEmpty ? "" : ". \(onStrava.count) of these \(onStrava.count == 1 ? "is" : "are") already on Strava and won't be uploaded again").")
+                    }
+                }
+            }
             if !preview.duplicates.isEmpty {
                 Section {
                     ForEach(preview.duplicates) { duplicate in
@@ -235,14 +273,22 @@ struct ImportPreviewView: View {
         }
     }
 
-    /// "Import 3 and Merge 2", "Import 3 to Apple Health", "Merge 2" or "Nothing Selected".
+    /// "Import 3 and Merge 2", "Import 3 to Apple Health", "Merge 2", "Import 3 and Upload 2" or "Nothing Selected".
     private var buttonTitle: String {
-        switch (selected.count, selectedMerges.count) {
-        case (0, 0): "Nothing Selected"
-        case (let imports, 0): "Import \(imports) to Apple Health"
-        case (0, let merges): "Merge \(merges)"
-        case (let imports, let merges): "Import \(imports) and Merge \(merges)"
+        let uploads = preview.map { uploads(in: $0).count } ?? 0
+        switch (selected.count, selectedMerges.count, uploads) {
+        case (0, 0, _): return "Nothing Selected"
+        case (let imports, 0, 0): return "Import \(imports) to Apple Health"
+        case (0, let merges, _): return "Merge \(merges)"
+        case (let imports, 0, let uploads): return "Import \(imports) and Upload \(uploads)"
+        case (let imports, let merges, 0): return "Import \(imports) and Merge \(merges)"
+        case (let imports, let merges, let uploads): return "Import \(imports), Merge \(merges), Upload \(uploads)"
         }
+    }
+
+    /// The selected New Activities to upload to Strava too.
+    private func uploads(in preview: ImportPreview) -> [GarminActivity] {
+        alsoUpload ? preview.toUpload(from: preview.new.filter { selected.contains($0.id) }) : []
     }
 
     private func load() async {
@@ -253,6 +299,7 @@ struct ImportPreviewView: View {
             selected = Set(result.new.map(\.id))
             selectedMerges = Set(result.duplicates.map(\.id))
             #if DEBUG
+            if UserDefaults.standard.bool(forKey: "AlsoUpload") { alsoUpload = true }
             if UserDefaults.standard.bool(forKey: "AutoImport") { await startImport(result) }
             #endif
         } catch is CancellationError {
@@ -267,7 +314,8 @@ struct ImportPreviewView: View {
         do {
             try await imports.start(
                 preview.new.filter { selected.contains($0.id) },
-                merges: preview.duplicates.filter { selectedMerges.contains($0.id) }.map { editedMerges[$0.id] ?? $0.merge }
+                merges: preview.duplicates.filter { selectedMerges.contains($0.id) }.map { editedMerges[$0.id] ?? $0.merge },
+                upload: uploads(in: preview)
             )
             onImported()
         } catch {

@@ -7,12 +7,35 @@ import StravaClient
 import SyncEngine
 import Testing
 
-/// Serves generated Strava streams, and can say access was revoked.
+/// Serves generated Strava streams, takes uploads, and can say access was revoked.
 final class FakeStrava: StravaActivityService, @unchecked Sendable {
     private let lock = NSLock()
     var recordings: [Int64: StravaRecording] = [:]
     var revoked = false
     private(set) var downloads = 0
+    /// What Strava says about each upload in turn after accepting it: processing until these run out, then ready.
+    var uploadStates: [StravaUploadStatus.State] = [.processing]
+    var uploadError: StravaError?
+    private(set) var uploaded: [StravaUpload] = []
+    private(set) var statusChecks = 0
+
+    func upload(_ upload: StravaUpload) async throws -> StravaUploadStatus {
+        try lock.withLock {
+            if let uploadError { throw uploadError }
+            uploaded.append(upload)
+            return StravaUploadStatus(id: Int64(uploaded.count), state: uploadStates.isEmpty ? .processing : uploadStates.removeFirst())
+        }
+    }
+
+    func uploadStatus(id: Int64) async throws -> StravaUploadStatus {
+        lock.withLock {
+            statusChecks += 1
+            return StravaUploadStatus(id: id, state: uploadStates.isEmpty ? .ready(activityID: 1_000 + id) : uploadStates.removeFirst())
+        }
+    }
+
+    var uploads: [StravaUpload] { lock.withLock { uploaded } }
+    var checks: Int { lock.withLock { statusChecks } }
 
     func activities(after: Date, before: Date, page: Int, perPage: Int) async throws -> [StravaActivity] { [] }
 
@@ -360,5 +383,126 @@ final class FakeGarmin: GarminActivityService, @unchecked Sendable {
         #expect(measurements.first { $0.kind == .power }?.samples.first?.value == 190)
         #expect(try await store.route(for: merged.id).count == 600)
         #expect(staging.stravaStreams(1) == nil)
+    }
+
+    // MARK: - Uploads
+
+    func uploadQueue(_ garmin: FakeGarmin, _ strava: FakeStrava, _ store: InMemoryWorkoutStore, file: URL? = nil) -> ImportQueue {
+        ImportQueue(service: garmin, strava: strava, writer: store, staging: staging, fileURL: file, uploadCheckInterval: .zero)
+    }
+
+    @Test func importsAndUploadsGarminsOriginalFile() async throws {
+        let garmin = FakeGarmin()
+        let activity = ride(1)
+        let original = try fit(for: activity)
+        garmin.files = [1: original]
+        let strava = FakeStrava()
+        strava.uploadStates = [.processing, .processing]
+        let store = InMemoryWorkoutStore()
+        let queue = uploadQueue(garmin, strava, store)
+
+        await queue.enqueue([.importGarmin(activity), .uploadStrava(UploadRequest(garmin: activity))])
+        // The Upload doesn't count as waiting to import from Garmin.
+        #expect(await queue.state.queuedIDs == [1])
+        #expect(await queue.state.queuedUploads == ["garmin:1"])
+        #expect(await queue.run() == .finished)
+
+        // Downloaded once, sent unchanged, with Garmin's name.
+        #expect(garmin.downloadCount == 1)
+        let sent = try #require(strava.uploads.first)
+        #expect(strava.uploads.count == 1 && sent.fitData == original)
+        #expect(sent.name == "Ride 1" && sent.externalID == "healthsync-garmin-1.fit" && !sent.isTrainer)
+        #expect(strava.checks == 2)
+        let item = try #require(await queue.state.history.first?.uploads.first)
+        #expect(item.status == .imported && item.stravaActivityID == 1_001 && item.wasOnStrava == nil)
+        #expect(staging.garminFIT(1) == nil)
+    }
+
+    @Test func uploadsAMergedWorkoutBuiltFromAppleHealth() async throws {
+        let merged = WorkoutSummary(id: UUID(), kind: .cycling, typeName: "Indoor Cycling", start: start, end: start + 600, isIndoor: true,
+                                    source: .healthSync, distanceMeters: 4_000, activeEnergyKilocalories: 120,
+                                    syncIdentifier: "merge:garmin:5", isMerge: true)
+        let times = stride(from: 0.0, to: 600, by: 1).map { start.addingTimeInterval($0) }
+        let store = InMemoryWorkoutStore(workouts: [merged], measurements: [
+            merged.id: [MeasurementSeries(kind: .power, samples: times.map { MeasurementSample(date: $0, value: 210) }),
+                        MeasurementSeries(kind: .speed, samples: times.map { MeasurementSample(date: $0, value: 7) })],
+        ])
+        let garmin = FakeGarmin()
+        let strava = FakeStrava()
+        let queue = uploadQueue(garmin, strava, store)
+
+        let request = UploadRequest(workout: merged, garmin: ride(5))
+        #expect(!request.usesGarminFile)
+        await queue.enqueue([.uploadStrava(request)])
+        #expect(await queue.run() == .finished)
+
+        #expect(garmin.downloadCount == 0)
+        let sent = try #require(strava.uploads.first)
+        #expect(sent.isTrainer && sent.name == "Ride 5" && sent.externalID == "healthsync-merge-garmin-5.fit")
+        let file = try FITActivity(fitData: sent.fitData)
+        #expect(file.measurements.first { $0.kind == .power }?.samples.count == 600)
+        #expect(file.route.isEmpty)
+    }
+
+    @Test func countsAStravaDuplicateAsDoneAndReportsRejections() async throws {
+        let workout = WorkoutSummary(id: UUID(), kind: .cycling, typeName: "Cycling", start: start, end: start + 60,
+                                     source: .healthSync, syncIdentifier: "garmin:9")
+        let other = WorkoutSummary(id: UUID(), kind: .cycling, typeName: "Cycling", start: start + 86_400, end: start + 86_460,
+                                   source: .healthSync, syncIdentifier: "garmin:10")
+        let samples = [MeasurementSample(date: start, value: 120), MeasurementSample(date: start + 60, value: 130)]
+        let store = InMemoryWorkoutStore(workouts: [workout, other], measurements: [
+            workout.id: [MeasurementSeries(kind: .heartRate, samples: samples)],
+            other.id: [MeasurementSeries(kind: .heartRate, samples: samples.map { MeasurementSample(date: $0.date + 86_400, value: $0.value) })],
+        ])
+        let strava = FakeStrava()
+        strava.uploadStates = [.duplicate(activityID: 321), .failed("The file is empty.")]
+        let queue = uploadQueue(FakeGarmin(), strava, store)
+
+        await queue.enqueue([.uploadStrava(UploadRequest(workout: workout)), .uploadStrava(UploadRequest(workout: other))])
+        #expect(await queue.run() == .finished)
+        let items = try #require(await queue.state.history.first?.items)
+        #expect(items[0].status == .imported && items[0].wasOnStrava == true && items[0].stravaActivityID == 321)
+        #expect(items[1].status == .failed(UploadError.rejected("The file is empty.").localizedDescription))
+        #expect(items[1].uploadID == nil)
+    }
+
+    @Test func checksOnAnInterruptedUploadInsteadOfSendingAgain() async throws {
+        let workout = WorkoutSummary(id: UUID(), kind: .cycling, typeName: "Cycling", start: start, end: start + 60,
+                                     source: .healthSync, syncIdentifier: "garmin:9")
+        let store = InMemoryWorkoutStore(workouts: [workout], measurements: [
+            workout.id: [MeasurementSeries(kind: .heartRate, samples: [MeasurementSample(date: start, value: 120), MeasurementSample(date: start + 60, value: 130)])],
+        ])
+        let strava = FakeStrava()
+        // Still processing after every check this run allows.
+        strava.uploadStates = Array(repeating: .processing, count: ImportQueue.uploadChecks + 1)
+        let file = URL.temporaryDirectory.appending(path: "queue-\(UUID().uuidString).json")
+        let queue = uploadQueue(FakeGarmin(), strava, store, file: file)
+        await queue.enqueue([.uploadStrava(UploadRequest(workout: workout))])
+        #expect(await queue.run() == .finished)
+        let failed = try #require(await queue.state.failed.first)
+        #expect(failed.uploadID == 1)
+
+        // Trying again, even after a relaunch, checks the same upload.
+        let relaunched = uploadQueue(FakeGarmin(), strava, store, file: file)
+        await relaunched.retry(try #require(await relaunched.state.transfers.first?.id))
+        #expect(await relaunched.run() == .finished)
+        #expect(strava.uploads.count == 1)
+        #expect(await relaunched.state.history.first?.items.first?.stravaActivityID == 1_001)
+    }
+
+    @Test func pausesWhenStravaRefusesUploads() async throws {
+        let workout = WorkoutSummary(id: UUID(), kind: .cycling, typeName: "Cycling", start: start, end: start + 60,
+                                     source: .healthSync, syncIdentifier: "garmin:9")
+        let store = InMemoryWorkoutStore(workouts: [workout], measurements: [
+            workout.id: [MeasurementSeries(kind: .heartRate, samples: [MeasurementSample(date: start, value: 120)])],
+        ])
+        let strava = FakeStrava()
+        strava.uploadError = .uploadNotAllowed
+        let queue = uploadQueue(FakeGarmin(), strava, store)
+        await queue.enqueue([.uploadStrava(UploadRequest(workout: workout))])
+        #expect(await queue.run() == .paused(.stravaUploadNotAllowed))
+        strava.uploadError = .rateLimited(resetsAt: nil)
+        #expect(await queue.run() == .paused(.stravaRateLimited))
+        #expect(await queue.state.hasPending)
     }
 }

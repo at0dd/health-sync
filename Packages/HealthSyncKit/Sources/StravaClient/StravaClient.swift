@@ -84,18 +84,27 @@ public actor StravaClient {
 
     /// An authorised GET against the API. 401 means access was revoked; 429 means rate-limited.
     func get(_ path: String, query: [URLQueryItem] = []) async throws -> Data {
-        let token = try await validToken()
         var components = URLComponents(url: Self.baseURL.appending(path: path), resolvingAgainstBaseURL: false)!
         if !query.isEmpty { components.queryItems = query }
-        var request = URLRequest(url: components.url!)
+        return try await send(URLRequest(url: components.url!), isRead: true).data
+    }
+
+    /// Sends an authorised request. Reads count against the read limit too, so a 429 for one names
+    /// its reset from the read headers.
+    /// - Parameter accepting: statuses besides 2xx whose body the caller reads, e.g. an upload's 400.
+    func send(_ request: URLRequest, isRead: Bool, accepting: Set<Int> = []) async throws -> (data: Data, status: Int) {
+        let token = try await validToken()
+        var request = request
         request.setValue("Bearer \(token.accessToken)", forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         let (data, response) = try await transport.send(request)
+        let prefix = isRead ? "X-ReadRateLimit" : "X-RateLimit"
         switch response.statusCode {
-        case 200..<300: return data
+        case 200..<300: return (data, response.statusCode)
+        case let status where accepting.contains(status): return (data, status)
         case 401: throw StravaError.accessRevoked
-        case 429: throw StravaError.rateLimited(resetsAt: Self.nextReset(after: now(), usage: response.value(forHTTPHeaderField: "X-ReadRateLimit-Usage"),
-                                                                       limit: response.value(forHTTPHeaderField: "X-ReadRateLimit-Limit")))
+        case 429: throw StravaError.rateLimited(resetsAt: Self.nextReset(after: now(), usage: response.value(forHTTPHeaderField: "\(prefix)-Usage"),
+                                                                       limit: response.value(forHTTPHeaderField: "\(prefix)-Limit")))
         default: throw StravaError.http(status: response.statusCode)
         }
     }

@@ -55,6 +55,36 @@ import Testing
         #expect(!read.measurements.contains { $0.kind == .altitude })
     }
 
+    @Test func writesTotalsAndRunningDistanceForStrava() throws {
+        let data = try generated().fitData(sport: .cycling, isIndoor: false, distanceMeters: 1_500, activeEnergyKilocalories: 42.4)
+        let totals = try FITActivity.sessionTotals(fitData: data)
+        #expect(totals.distance == 1_500)
+        #expect(totals.calories == 42)
+        #expect(totals.laps == 1)
+        #expect(!totals.isIndoor)
+        // The running distance is scaled to Apple Health's total.
+        #expect(abs((totals.recordDistance ?? 0) - 1_500) < 1)
+    }
+
+    @Test func runningDistanceFollowsTheRouteWithoutSpeed() throws {
+        var ride = generated(seconds: 11)
+        ride.measurements.removeAll { $0.kind == .speed }
+        let distances = ride.runningDistance(total: nil)
+        // 10 steps of 0.0001° north and west at 47°N: about 13.5 m each.
+        #expect(distances.count == 11)
+        #expect(abs(distances.last!.meters - 135) < 5)
+        let totals = try FITActivity.sessionTotals(fitData: try ride.fitData(sport: .cycling, isIndoor: false))
+        #expect(abs((totals.distance ?? 0) - distances.last!.meters) < 0.1)
+    }
+
+    @Test func indoorFileIsMarkedIndoor() throws {
+        var indoor = generated(seconds: 30)
+        indoor.route = []
+        let totals = try FITActivity.sessionTotals(fitData: try indoor.fitData(sport: .cycling, isIndoor: true, distanceMeters: 250))
+        #expect(totals.isIndoor)
+        #expect(totals.distance == 250)
+    }
+
     @Test func rejectsOtherFiles() {
         #expect(throws: FITActivity.ReadError.notFIT) { try FITActivity(fitData: Data("not a fit file".utf8)) }
     }

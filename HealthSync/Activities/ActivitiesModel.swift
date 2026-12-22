@@ -396,4 +396,6 @@ private struct PausedGarminService: GarminActivityService {
 private struct PausedStravaService: StravaActivityService {
     func activities(after: Date, before: Date, page: Int, perPage: Int) async throws -> [StravaActivity] { throw StravaError.accessRevoked }
     func recording(of activity: StravaActivity) async throws -> StravaRecording { throw StravaError.accessRevoked }
+    func upload(_ upload: StravaUpload) async throws -> StravaUploadStatus { throw StravaError.accessRevoked }
+    func uploadStatus(id: Int64) async throws -> StravaUploadStatus { throw StravaError.accessRevoked }
 }
