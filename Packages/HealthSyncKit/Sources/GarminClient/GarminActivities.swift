@@ -14,6 +14,9 @@ public protocol GarminActivityService: Sendable {
 extension GarminClient: GarminActivityService {
     static let activitiesPath = "/activitylist-service/activities/search/activities"
     static func downloadPath(_ id: Int64) -> String { "/download-service/files/activity/\(id)" }
+    /// Garmin answers 406 unless the Accept header allows the type it sends (`application/x-zip-compressed`).
+    /// The download is checked as a ZIP afterwards, so anything is accepted.
+    static let downloadAccept = "application/zip, application/x-zip-compressed, application/octet-stream, */*"
 
     public func activities(from: Date, to: Date, start: Int, limit: Int) async throws -> [GarminActivity] {
         let day = Date.ISO8601FormatStyle(timeZone: .current).year().month().day()
@@ -28,7 +31,7 @@ extension GarminClient: GarminActivityService {
 
     /// Garmin sends the original upload as a ZIP holding one FIT file.
     public func downloadFIT(activityID: Int64) async throws -> Data {
-        let zip = try await get(Self.downloadPath(activityID), accept: "application/zip, application/octet-stream")
+        let zip = try await get(Self.downloadPath(activityID), accept: Self.downloadAccept)
         guard let fit = try ZipArchive.entries(in: zip).first(where: { $0.name.lowercased().hasSuffix(".fit") }) else {
             throw GarminError.noFITFile
         }

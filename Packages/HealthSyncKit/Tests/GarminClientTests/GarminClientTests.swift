@@ -170,6 +170,9 @@ func makeJWT(expiresAt: Date) -> String {
         let client = GarminClient(apiKey: "k", transport: transport, now: { [now] in now }, sleep: { _ in })
         #expect(try await client.downloadFIT(activityID: 12345) == fit)
         #expect(transport.sentRequests.last?.url?.path == GarminClient.downloadPath(12345))
+        // Without x-zip-compressed (or */*) Garmin answers 406 Not Acceptable.
+        let accept = transport.sentRequests.last?.value(forHTTPHeaderField: "Accept") ?? ""
+        #expect(accept.contains("application/x-zip-compressed") && accept.contains("*/*"))
     }
 
     @Test func zipWithoutFITIsAnError() async throws {
