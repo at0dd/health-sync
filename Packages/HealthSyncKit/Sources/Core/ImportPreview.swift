@@ -38,6 +38,9 @@ public struct ImportPreview: Sendable, Hashable {
     /// Already in Apple Health from another Source App. Merging them arrives in a later update.
     public var duplicates: [Duplicate] = []
     public var skipped: [Skipped] = []
+    /// Whether Apple Health returned any Workout saved by another app over the range. When it didn't,
+    /// HealthSync may not be allowed to read them, and rides already in Apple Health would look new.
+    public var seesOtherAppsWorkouts = false
 
     public init(new: [GarminActivity] = [], duplicates: [Duplicate] = [], skipped: [Skipped] = []) {
         self.new = new
@@ -51,6 +54,7 @@ public struct ImportPreview: Sendable, Hashable {
     /// - Parameter queued: Garmin activity IDs already waiting in the Import queue.
     public init(garmin: [GarminActivity], workouts: [WorkoutSummary], queued: Set<Int64> = []) {
         let imported = Set(workouts.compactMap(\.syncIdentifier))
+        seesOtherAppsWorkouts = workouts.contains { $0.source.bundleIdentifier != SourceApp.healthSync.bundleIdentifier }
         for activity in garmin.sorted(by: { ($0.start, $0.id) > ($1.start, $1.id) }) {
             if imported.contains(activity.syncIdentifier) {
                 skipped.append(Skipped(activity: activity, reason: .alreadyImported))

@@ -21,7 +21,9 @@ extension HealthKitWorkoutStore: WorkoutWriter {
     static let routeBatchSize = 500
 
     public func requestWriteAuthorization() async throws {
-        try await store.requestAuthorization(toShare: Self.writeTypes, read: [])
+        // Ask to read the same types in the same request: asking only to share them can leave
+        // HealthSync able to read just its own Workouts, not other apps' (seen on iOS 26).
+        try await store.requestAuthorization(toShare: Self.writeTypes, read: Self.readTypes)
     }
 
     public func canWriteWorkouts() async -> Bool {

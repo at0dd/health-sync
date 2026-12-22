@@ -45,3 +45,15 @@ import Testing
         #expect(DuplicateGroups.activities(from: [.garmin(activity), .workout(imported)]).count == 1)
     }
 }
+
+extension ImportPreviewTests {
+    @Test func notesWhetherOtherAppsWorkoutsAreVisible() {
+        let ride = GarminActivity(id: 1, name: "Ride", typeKey: "road_biking", start: Date(timeIntervalSince1970: 1_800_000_000), duration: 3_600)
+        let own = WorkoutSummary(id: UUID(), kind: .cycling, typeName: "Cycling", start: ride.start.addingTimeInterval(-86_400), end: ride.start.addingTimeInterval(-82_800),
+                                 isIndoor: false, source: .healthSync)
+        #expect(!ImportPreview(garmin: [ride], workouts: [own]).seesOtherAppsWorkouts)
+        var watch = own
+        watch.source = SourceApp(bundleIdentifier: "com.apple.health", name: "Apple Watch")
+        #expect(ImportPreview(garmin: [ride], workouts: [own, watch]).seesOtherAppsWorkouts)
+    }
+}

@@ -25,6 +25,8 @@ struct RootView: View {
             }
             .tabBarMinimizeBehavior(.onScrollDown)
             // Starts Garmin at launch, and reconnects when the key is added, replaced, rejected or removed.
+            // Asks again for any read access iOS considers undecided, e.g. after access changed. Shows nothing otherwise.
+            .task { await model.requestAuthorization() }
             .task(id: garmin.keyGeneration) {
                 async let list: Void = model.garminConnectionChanged()
                 async let importing: Void = imports.garminChanged()

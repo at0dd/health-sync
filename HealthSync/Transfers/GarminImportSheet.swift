@@ -123,6 +123,16 @@ struct ImportPreviewView: View {
 
     private func list(_ preview: ImportPreview) -> some View {
         List {
+            if !preview.new.isEmpty && !preview.seesOtherAppsWorkouts {
+                Section {
+                    Label {
+                        Text("HealthSync can't see any workouts from other apps in these dates. If Garmin Connect, RunGap or your Apple Watch saved these rides to Apple Health, they'll be imported twice. Check that HealthSync can read Workouts in **Settings › Privacy & Security › Health › HealthSync**.")
+                            .font(.subheadline)
+                    } icon: {
+                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                    }
+                }
+            }
             if !preview.new.isEmpty {
                 Section {
                     ForEach(preview.new) { activity in

@@ -31,7 +31,7 @@ public final class HealthKitWorkoutStore: WorkoutStore {
         HKQuantityType(.distanceRowing),
     ]
 
-    private static var readTypes: Set<HKObjectType> {
+    static var readTypes: Set<HKObjectType> {
         var types: Set<HKObjectType> = [HKObjectType.workoutType(), HKSeriesType.workoutRoute(), HKQuantityType(.activeEnergyBurned)]
         measurementTypes.values.flatMap { $0 }.forEach { types.insert($0) }
         distanceTypes.forEach { types.insert($0) }
