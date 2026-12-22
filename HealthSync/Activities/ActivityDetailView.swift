@@ -3,6 +3,7 @@ import Core
 import HealthStore
 import MapKit
 import SwiftUI
+import SyncEngine
 
 /// An Activity's summary, route and charts. When it has several records (a Duplicate Group, or a
 /// Workout plus its Garmin Activity) they're compared side by side: a column each in the stats
@@ -20,6 +21,7 @@ struct ActivityDetailView: View {
     /// Shared across charts so dragging on one shows the same moment on all of them and on the map.
     @State private var selectedDate: Date?
     @State private var showingMerge = false
+    @State private var transferError: String?
 
     /// The Activity as it is now: a record may have joined its group since the screen opened,
     /// e.g. when Garmin's Refresh finishes.
@@ -37,6 +39,7 @@ struct ActivityDetailView: View {
                 header
                 if isComparing { sourceChips }
                 mergeStatus
+                transferButtons
                 if let route = routeContent {
                     RouteMap(
                         coordinates: route.mapCoordinates,
@@ -66,6 +69,11 @@ struct ActivityDetailView: View {
                     try await imports.start([], merges: [request])
                 }
             }
+        }
+        .alert("Couldn't Start", isPresented: Binding(get: { transferError != nil }, set: { if !$0 { transferError = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(transferError ?? "")
         }
         #if DEBUG
         .onAppear { if UserDefaults.standard.bool(forKey: "OpenMerge"), current.needsMerge { showingMerge = true } }
@@ -176,6 +184,60 @@ struct ActivityDetailView: View {
                 .font(.footnote)
                 .foregroundStyle(.green)
         }
+    }
+
+    /// Save to Apple Health and Upload to Strava, when either has no copy yet and its Service is connected.
+    @ViewBuilder private var transferButtons: some View {
+        let save = ActivityTransfers.saveToAppleHealth(current).map { [$0] } ?? []
+        let upload = ActivityTransfers.uploadToStrava(current)
+        let showsSave = imports.canRun(save) && !imports.isQueued(upload)
+        let showsUpload = imports.canRun(upload)
+        if showsSave || showsUpload {
+            VStack(alignment: .leading, spacing: 8) {
+                // Side by side when both fit on one line each, otherwise one above the other.
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 10) { buttons(showsSave: showsSave, save: save, showsUpload: showsUpload, upload: upload) }
+                    VStack(alignment: .leading, spacing: 10) { buttons(showsSave: showsSave, save: save, showsUpload: showsUpload, upload: upload) }
+                }
+                if showsUpload, save.first.map({ upload.contains($0) }) == true, !imports.isQueued(upload) {
+                    Text("Uploading saves it to Apple Health too, then sends Garmin's original file to Strava.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private func buttons(showsSave: Bool, save: [ImportQueue.Item.Action], showsUpload: Bool, upload: [ImportQueue.Item.Action]) -> some View {
+        if showsSave {
+            transferButton("Save to Apple Health", systemImage: "heart", actions: save, busy: "Saving…")
+        }
+        if showsUpload {
+            transferButton("Upload to Strava", systemImage: "arrow.up", actions: upload, busy: "Uploading…")
+        }
+    }
+
+    private func transferButton(_ title: String, systemImage: String, actions: [ImportQueue.Item.Action], busy: String) -> some View {
+        Button {
+            Task {
+                do {
+                    try await imports.start(actions: actions)
+                } catch {
+                    transferError = error.localizedDescription
+                }
+            }
+        } label: {
+            if imports.isQueued(actions) {
+                Label(busy, systemImage: "hourglass")
+            } else {
+                Label(title, systemImage: systemImage)
+            }
+        }
+        .lineLimit(1)
+        .fixedSize()
+        .buttonStyle(.glass)
+        .buttonBorderShape(.capsule)
+        .disabled(imports.isQueued(actions))
     }
 
     private var copyCount: Int {

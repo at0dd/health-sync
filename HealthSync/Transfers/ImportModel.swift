@@ -253,6 +253,27 @@ final class ImportModel {
         try await enqueue(activities.map(ImportQueue.Item.Action.importStrava))
     }
 
+    /// Queues one Activity's actions from its detail screen (`ActivityTransfers`). Asks for permission to
+    /// save Workouts first when one is saved to Apple Health.
+    func start(actions: [ImportQueue.Item.Action]) async throws {
+        if actions.allSatisfy({ ImportQueue.Item(action: $0).isUpload }) {
+            await start(uploads: actions.compactMap { ImportQueue.Item(action: $0).upload })
+        } else {
+            try await enqueue(actions)
+        }
+    }
+
+    /// Whether these actions are waiting or running.
+    func isQueued(_ actions: [ImportQueue.Item.Action]) -> Bool {
+        let ids = Set(actions.map { ImportQueue.Item(action: $0).id })
+        return !ids.isEmpty && state.pending.contains { ids.contains($0.id) }
+    }
+
+    /// Whether the Services these actions need are connected.
+    func canRun(_ actions: [ImportQueue.Item.Action]) -> Bool {
+        !actions.isEmpty && actions.allSatisfy { canRun(ImportQueue.Item(action: $0)) }
+    }
+
     /// Checks again what HealthSync may save, e.g. after the user changed it in iOS Settings.
     func refreshWriteAccess() async {
         writeAccess = await store.writeAccess()
