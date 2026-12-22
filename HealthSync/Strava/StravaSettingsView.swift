@@ -230,6 +230,12 @@ struct StravaSettingsView: View {
                     }
                 }
                 .disabled(isWorking || isTesting)
+                Button("Disconnect Strava", role: .destructive) { confirmingDisconnect = true }
+                    .confirmationDialog("Disconnect Strava?", isPresented: $confirmingDisconnect, titleVisibility: .visible) {
+                        Button("Disconnect", role: .destructive) { Task { await strava.disconnect() } }
+                    } message: {
+                        Text("HealthSync stops reading from Strava. Nothing is deleted from Strava or Apple Health.")
+                    }
             } header: {
                 Text("Connection")
             }
@@ -240,14 +246,6 @@ struct StravaSettingsView: View {
                         .foregroundStyle(.orange)
                     Button("Connect Again") { Task { await connect() } }
                 }
-            }
-            Section {
-                Button("Disconnect", role: .destructive) { confirmingDisconnect = true }
-                    .confirmationDialog("Disconnect Strava?", isPresented: $confirmingDisconnect, titleVisibility: .visible) {
-                        Button("Disconnect", role: .destructive) { Task { await strava.disconnect() } }
-                    } message: {
-                        Text("HealthSync stops reading from Strava. Nothing is deleted from Strava or Apple Health.")
-                    }
             }
         }
     }
