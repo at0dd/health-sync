@@ -1,7 +1,7 @@
 import Core
 import SwiftUI
 
-/// Filter chips above the Activities list: activity type, Source App and date range.
+/// Filter chips above the Activities list: activity type, source (Garmin or an Apple Health Source App) and date range.
 struct FilterBar: View {
     @Environment(ActivitiesModel.self) private var model
 
@@ -42,8 +42,16 @@ struct FilterBar: View {
 
     private var sourceMenu: some View {
         Menu {
-            ForEach(model.sourceApps) { source in
-                Toggle(source.name, isOn: membership(of: source.bundleIdentifier, in: \.sourceBundleIdentifiers))
+            if model.showsGarmin {
+                Section(Service.garmin.displayName) {
+                    Toggle("Garmin Activities", systemImage: Service.garmin.symbolName,
+                           isOn: membership(of: SourceApp.garmin.bundleIdentifier, in: \.sourceBundleIdentifiers))
+                }
+            }
+            Section(Service.appleHealth.displayName) {
+                ForEach(model.sourceApps) { source in
+                    Toggle(source.name, isOn: membership(of: source.bundleIdentifier, in: \.sourceBundleIdentifiers))
+                }
             }
         } label: {
             chipLabel("Source")

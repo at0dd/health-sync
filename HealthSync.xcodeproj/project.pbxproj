@@ -8,9 +8,10 @@
 
 /* Begin PBXBuildFile section */
 		692FCBB2D361BA506A8D837B /* HealthStore in Frameworks */ = {isa = PBXBuildFile; productRef = 533055148374E80BC607C122 /* HealthStore */; };
-		A1C3E5F70000000000000001 /* GarminClient in Frameworks */ = {isa = PBXBuildFile; productRef = A1C3E5F70000000000000002 /* GarminClient */; };
 		7F9CA8C2EA18BD1D5B5D2C64 /* HealthKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 27EE9A8EF06326D187CCDCA1 /* HealthKit.framework */; };
 		99B2F9F7962B64C482C93F71 /* Core in Frameworks */ = {isa = PBXBuildFile; productRef = 99CD29EB2F69B6A76599E4E3 /* Core */; };
+		A1C3E5F70000000000000001 /* GarminClient in Frameworks */ = {isa = PBXBuildFile; productRef = A1C3E5F70000000000000002 /* GarminClient */; };
+		A1C3E5F70000000000000003 /* FITCodec in Frameworks */ = {isa = PBXBuildFile; productRef = A1C3E5F70000000000000004 /* FITCodec */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -23,10 +24,6 @@
 /* Begin PBXFileSystemSynchronizedRootGroup section */
 		8E7C1A061506C9BA6D67A92F /* HealthSync */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
-			explicitFileTypes = {
-			};
-			explicitFolders = (
-			);
 			path = HealthSync;
 			sourceTree = "<group>";
 		};
@@ -40,6 +37,7 @@
 				99B2F9F7962B64C482C93F71 /* Core in Frameworks */,
 				692FCBB2D361BA506A8D837B /* HealthStore in Frameworks */,
 				A1C3E5F70000000000000001 /* GarminClient in Frameworks */,
+				A1C3E5F70000000000000003 /* FITCodec in Frameworks */,
 				7F9CA8C2EA18BD1D5B5D2C64 /* HealthKit.framework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -113,6 +111,7 @@
 				99CD29EB2F69B6A76599E4E3 /* Core */,
 				533055148374E80BC607C122 /* HealthStore */,
 				A1C3E5F70000000000000002 /* GarminClient */,
+				A1C3E5F70000000000000004 /* FITCodec */,
 			);
 			productName = HealthSync;
 			productReference = 1D343810F4B4383E36DAE2F1 /* HealthSync.app */;
@@ -394,13 +393,17 @@
 			isa = XCSwiftPackageProductDependency;
 			productName = HealthStore;
 		};
+		99CD29EB2F69B6A76599E4E3 /* Core */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = Core;
+		};
 		A1C3E5F70000000000000002 /* GarminClient */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = GarminClient;
 		};
-		99CD29EB2F69B6A76599E4E3 /* Core */ = {
+		A1C3E5F70000000000000004 /* FITCodec */ = {
 			isa = XCSwiftPackageProductDependency;
-			productName = Core;
+			productName = FITCodec;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

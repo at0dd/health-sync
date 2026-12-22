@@ -1,0 +1,90 @@
+import Core
+import Foundation
+import Testing
+
+@Suite struct DuplicateGroupsTests {
+    let base = Date(timeIntervalSince1970: 1_800_000_000)
+
+    func workout(_ startMinutes: Double, _ minutes: Double, kind: ActivityKind = .cycling, source: SourceApp = .init(bundleIdentifier: "w", name: "Watch")) -> WorkoutSummary {
+        WorkoutSummary(id: UUID(), kind: kind, typeName: kind.displayName,
+                       start: base + startMinutes * 60, end: base + (startMinutes + minutes) * 60, source: source)
+    }
+
+    func garmin(_ id: Int64, _ startMinutes: Double, _ minutes: Double, type: String = "road_biking", name: String = "Ride") -> GarminActivity {
+        GarminActivity(id: id, name: name, typeKey: type, start: base + startMinutes * 60, duration: minutes * 60)
+    }
+
+    @Test func startsWithinTwoMinutesMatch() {
+        #expect(DuplicateGroups.isSameActivity(workout(0, 1), workout(2, 60)))
+        #expect(!DuplicateGroups.isSameActivity(workout(0, 1), workout(2.5, 60)))
+    }
+
+    @Test func halfOfTheShorterMustOverlap() {
+        // 60 min ride, 40 min ride starting 30 min in: 30 of 40 minutes overlap.
+        #expect(DuplicateGroups.isSameActivity(workout(0, 60), workout(30, 40)))
+        // Starting 45 min in: 15 of 40 minutes overlap.
+        #expect(!DuplicateGroups.isSameActivity(workout(0, 60), workout(45, 40)))
+    }
+
+    @Test func differentKindsNeverMatch() {
+        #expect(!DuplicateGroups.isSameActivity(workout(0, 60, kind: .cycling), workout(0, 60, kind: .running)))
+    }
+
+    @Test func groupsAcrossServicesNewestFirst() {
+        let ride = workout(0, 60)
+        let watchCopy = workout(1, 58)
+        let run = workout(24 * 60, 30, kind: .running)
+        let garminRide = garmin(1, 0, 60, name: "Morning Ride")
+        let indoor = garmin(2, 48 * 60, 45, type: "indoor_cycling")
+
+        let activities = DuplicateGroups.activities(from: [
+            .workout(ride), .workout(watchCopy), .workout(run), .garmin(garminRide), .garmin(indoor),
+        ])
+
+        #expect(activities.map(\.records.count) == [1, 1, 3])
+        #expect(activities[0].name == "Ride" && activities[0].services == [.garmin])
+        #expect(activities[1].services == [.appleHealth])
+        let group = activities[2]
+        #expect(group.name == "Morning Ride")
+        #expect(group.services == [.appleHealth, .garmin])
+        #expect(group.primary == .garmin(garminRide))
+        #expect(group.hasDuplicateWorkouts)
+    }
+
+    @Test func oneWorkoutPlusItsGarminActivityIsNotADuplicate() {
+        let activities = DuplicateGroups.activities(from: [.workout(workout(0, 60)), .garmin(garmin(1, 0, 60))])
+        #expect(activities.count == 1)
+        #expect(!activities[0].hasDuplicateWorkouts)
+    }
+
+    @Test func singleRecordKeepsItsID() {
+        let ride = workout(0, 60)
+        #expect(DuplicateGroups.activities(from: [.workout(ride)])[0].id == ActivityRecord.workout(ride).id)
+    }
+
+    @Test func searchMatchesNameTypeAndSource() {
+        let activity = Activity(records: [.garmin(garmin(1, 0, 60, name: "Café Ride")), .workout(workout(0, 60, source: .init(bundleIdentifier: "z", name: "Zwift")))])
+        #expect(activity.matches(search: "cafe"))
+        #expect(activity.matches(search: "zwift"))
+        #expect(activity.matches(search: "road cycling"))
+        #expect(activity.matches(search: " "))
+        #expect(!activity.matches(search: "swim"))
+    }
+
+    @Test func garminTypes() {
+        #expect(ActivityKind(garminTypeKey: "gravel_cycling") == .cycling)
+        #expect(ActivityKind(garminTypeKey: "virtual_ride") == .cycling)
+        #expect(ActivityKind(garminTypeKey: "treadmill_running") == .running)
+        #expect(ActivityKind(garminTypeKey: "strength_training") == .strength)
+        #expect(ActivityKind(garminTypeKey: "yoga") == .other)
+        let indoor = garmin(9, 0, 30, type: "indoor_cycling")
+        #expect(indoor.isIndoor && indoor.isImportable && indoor.typeName == "Indoor Cycling")
+        #expect(garmin(9, 0, 30, type: "road_biking").typeName == "Road Cycling")
+        #expect(!garmin(9, 0, 30, type: "trail_running").isImportable)
+    }
+
+    @Test func garminUUIDIsStable() {
+        #expect(UUID(garminActivityID: 25_438_445_558) == UUID(garminActivityID: 25_438_445_558))
+        #expect(UUID(garminActivityID: 1) != UUID(garminActivityID: 2))
+    }
+}

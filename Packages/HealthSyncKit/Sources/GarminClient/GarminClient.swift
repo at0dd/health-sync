@@ -13,15 +13,32 @@ public actor GarminClient {
     /// Get a new token when the current one has less than this long left.
     static let refreshWindow: TimeInterval = 60 * 60
 
+    /// Garmin allows roughly one request a second (docs/design.md › M2).
+    public static let defaultMinimumInterval: TimeInterval = 1
+    /// How many times a rate-limited request is retried before `GarminError.rateLimited` is thrown.
+    static let maxRetries = 3
+
     private let apiKey: String
     private let transport: any HTTPTransport
     private let now: @Sendable () -> Date
+    private let sleep: @Sendable (TimeInterval) async throws -> Void
+    private let minimumInterval: TimeInterval
     private var token: (value: String, expiresAt: Date)?
+    /// The earliest time the next request may be sent.
+    private var nextSlot: Date?
 
-    public init(apiKey: String, transport: any HTTPTransport = URLSession.shared, now: @escaping @Sendable () -> Date = { .now }) {
+    public init(
+        apiKey: String,
+        transport: any HTTPTransport = URLSession.shared,
+        minimumInterval: TimeInterval = GarminClient.defaultMinimumInterval,
+        now: @escaping @Sendable () -> Date = { .now },
+        sleep: @escaping @Sendable (TimeInterval) async throws -> Void = { try await Task.sleep(for: .seconds($0)) }
+    ) {
         self.apiKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         self.transport = transport
+        self.minimumInterval = minimumInterval
         self.now = now
+        self.sleep = sleep
     }
 
     /// Checks the key by exchanging it for a token. Throws `GarminError.keyRejected` if Garmin refuses it.
@@ -30,14 +47,23 @@ public actor GarminClient {
         _ = try await bearerToken()
     }
 
-    /// GETs a Personal API path, adding a valid bearer token.
+    /// GETs a Personal API path, adding a valid bearer token. Waits and retries when Garmin rate-limits,
+    /// using its `Retry-After` or else 5, 10 then 20 seconds, before giving up with `GarminError.rateLimited`.
     public func get(_ path: String, query: [URLQueryItem] = [], accept: String = "application/json") async throws -> Data {
         var components = URLComponents(url: Self.baseURL.appending(path: path), resolvingAgainstBaseURL: false)!
         if !query.isEmpty { components.queryItems = query }
         var request = URLRequest(url: components.url!)
         request.setValue(accept, forHTTPHeaderField: "Accept")
-        request.setValue("Bearer \(try await bearerToken())", forHTTPHeaderField: "Authorization")
-        return try await send(request)
+        var attempt = 0
+        while true {
+            request.setValue("Bearer \(try await bearerToken())", forHTTPHeaderField: "Authorization")
+            do {
+                return try await send(request)
+            } catch GarminError.rateLimited(let retryAfter) where attempt < Self.maxRetries {
+                try await sleep(retryAfter ?? 5 * pow(2, Double(attempt)))
+                attempt += 1
+            }
+        }
     }
 
     private func bearerToken() async throws -> String {
@@ -54,7 +80,13 @@ public actor GarminClient {
         return value
     }
 
+    /// Sends one request, first waiting for its turn so requests go out at most once per `minimumInterval`.
     private func send(_ request: URLRequest) async throws -> Data {
+        // Reserve the slot before waiting, so concurrent callers queue up instead of all firing together.
+        let slot = max(now(), nextSlot ?? .distantPast)
+        nextSlot = slot.addingTimeInterval(minimumInterval)
+        let wait = slot.timeIntervalSince(now())
+        if wait > 0 { try await sleep(wait) }
         let (data, response) = try await transport.send(request)
         switch response.statusCode {
         case 200..<300:

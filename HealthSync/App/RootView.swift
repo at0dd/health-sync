@@ -4,6 +4,7 @@ struct RootView: View {
     @AppStorage("hasCompletedSetup") private var hasCompletedSetup = false
     @Environment(AppRouter.self) private var router
     @Environment(GarminConnection.self) private var garmin
+    @Environment(ActivitiesModel.self) private var model
 
     var body: some View {
         @Bindable var router = router
@@ -21,6 +22,8 @@ struct RootView: View {
                 }
             }
             .tabBarMinimizeBehavior(.onScrollDown)
+            // Starts Garmin at launch, and reconnects when the key is added, replaced, rejected or removed.
+            .task(id: garmin.keyGeneration) { await model.garminConnectionChanged() }
         } else {
             SetupView { hasCompletedSetup = true }
         }

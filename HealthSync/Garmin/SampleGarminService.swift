@@ -1,0 +1,91 @@
+import Core
+import FITCodec
+import Foundation
+import GarminClient
+import HealthStore
+
+/// Generated Garmin Activities for sample data mode (`-SampleData YES`), built from the sample Workouts
+/// so the list shows every case: Activities in both Services, Garmin-only ones, a duplicate Workout,
+/// and a type that can't be imported. Downloads return generated FIT files. No real data is involved.
+struct SampleGarminService: GarminActivityService {
+    let activities: [GarminActivity]
+    let recordings: [Int64: (FITActivity, isIndoor: Bool, kind: ActivityKind)]
+
+    private static let names = ["Morning Ride", "Lunch Ride", "Gravel Loop", "Hill Repeats", "Coffee Ride", "Evening Ride", "Lake Loop"]
+
+    /// Derives Garmin Activities from `sample`'s Garmin Connect rides, then edits `sample` so that:
+    /// the newest two rides are only on Garmin (as if Garmin Connect's Apple Health sync were off),
+    /// the third has a second, overlapping Workout from Apple Watch, and there's a Garmin-only hike.
+    static func make(from sample: inout SampleWorkouts) -> SampleGarminService {
+        var activities: [GarminActivity] = []
+        var recordings: [Int64: (FITActivity, isIndoor: Bool, kind: ActivityKind)] = [:]
+        let rides = sample.workouts.filter { $0.source == SampleWorkouts.garminConnect }
+
+        for (index, ride) in rides.enumerated() {
+            let id = Int64(20_000_000_000 + index)
+            activities.append(GarminActivity(
+                id: id, name: names[index % names.count], typeKey: "road_biking",
+                start: ride.start, duration: ride.duration,
+                distanceMeters: ride.distanceMeters, activeEnergyKilocalories: ride.activeEnergyKilocalories,
+                averageHeartRate: ride.averageHeartRate, maximumHeartRate: ride.maximumHeartRate,
+                averagePowerWatts: ride.averagePowerWatts, maximumPowerWatts: ride.maximumPowerWatts,
+                averageCadence: ride.averageCadence
+            ))
+            recordings[id] = (
+                FITActivity(measurements: sample.measurements[ride.id] ?? [], route: sample.routes[ride.id] ?? []),
+                false, .cycling
+            )
+        }
+
+        // Garmin-only: remove the newest two rides from Apple Health.
+        for ride in rides.prefix(2) {
+            sample.workouts.removeAll { $0.id == ride.id }
+            sample.measurements[ride.id] = nil
+            sample.routes[ride.id] = nil
+        }
+        // A duplicate: Apple Watch recorded the third ride too, starting a minute later.
+        if rides.count > 2 {
+            let ride = rides[2]
+            let copyID = UUID(uuidString: "00000000-0000-4000-8000-0000000000D1")!
+            sample.workouts.append(WorkoutSummary(
+                id: copyID, kind: .cycling, typeName: "Cycling",
+                start: ride.start.addingTimeInterval(60), end: ride.end.addingTimeInterval(-120),
+                source: SampleWorkouts.appleWatch, distanceMeters: (ride.distanceMeters ?? 0) * 0.97,
+                activeEnergyKilocalories: ride.activeEnergyKilocalories,
+                averageHeartRate: ride.averageHeartRate, maximumHeartRate: ride.maximumHeartRate
+            ))
+            sample.measurements[copyID] = sample.measurements[ride.id]?.filter { $0.kind == .heartRate }
+            sample.workouts.sort { $0.start > $1.start }
+        }
+        // A hike that's only on Garmin, to show a type that can't be imported yet.
+        if let newest = sample.workouts.first {
+            let start = newest.start.addingTimeInterval(-86_400 * 2 - 7_200)
+            let id = Int64(20_100_000_000)
+            activities.append(GarminActivity(
+                id: id, name: "Ridge Hike", typeKey: "hiking", start: start, duration: 3 * 3_600,
+                distanceMeters: 11_400, activeEnergyKilocalories: 900, averageHeartRate: 118, maximumHeartRate: 151
+            ))
+            let times = stride(from: 0.0, to: 3 * 3_600, by: 10).map { start.addingTimeInterval($0) }
+            let heartRate = MeasurementSeries(kind: .heartRate, samples: times.enumerated().map {
+                MeasurementSample(date: $1, value: 118 + sin(Double($0) / 30) * 20)
+            })
+            recordings[id] = (FITActivity(measurements: [heartRate], route: []), false, .hiking)
+        }
+        return SampleGarminService(activities: activities.sorted { $0.start > $1.start }, recordings: recordings)
+    }
+
+    func activities(from: Date, to: Date, start: Int, limit: Int) async throws -> [GarminActivity] {
+        let calendar = Calendar.current
+        let lower = calendar.startOfDay(for: from)
+        let upper = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: to))!
+        try await Task.sleep(for: .milliseconds(300))
+        return Array(activities.filter { $0.start >= lower && $0.start < upper }.dropFirst(start).prefix(limit))
+    }
+
+    func downloadFIT(activityID: Int64) async throws -> Data {
+        guard let (recording, isIndoor, kind) = recordings[activityID] else { throw GarminError.http(status: 404) }
+        // Long enough to see the loading state, short enough not to annoy.
+        try await Task.sleep(for: .milliseconds(600))
+        return try recording.fitData(sport: kind, isIndoor: isIndoor)
+    }
+}
