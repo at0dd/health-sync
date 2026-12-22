@@ -89,7 +89,7 @@ final class ImportModel {
         pause = nil
         // The model lives as long as the app, so the task can hold it.
         runTask = Task {
-            let outcome = await queue.run { [weak self] state in await self?.update(state) }
+            let outcome = await queue.run { state in await self.update(state) }
             await finish(outcome, state: await queue.state)
         }
     }
