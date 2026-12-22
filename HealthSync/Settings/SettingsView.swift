@@ -12,7 +12,7 @@ struct SettingsView: View {
             Form {
                 Section("Connections") {
                     NavigationLink(value: Destination.appleHealth) {
-                        LabeledContent("Apple Health", value: "Read only")
+                        LabeledContent("Apple Health", value: "Read")
                     }
                     NavigationLink(value: Destination.garmin) {
                         LabeledContent("Garmin Connect", value: garminSummary)
