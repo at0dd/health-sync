@@ -11,6 +11,18 @@ public protocol GarminActivityService: Sendable {
     func downloadFIT(activityID: Int64) async throws -> Data
 }
 
+extension GarminActivityService {
+    /// Every Activity on the days `from` through `to`, fetching page after page.
+    public func allActivities(from: Date, to: Date, pageSize: Int = 100) async throws -> [GarminActivity] {
+        var all: [GarminActivity] = []
+        while true {
+            let page = try await activities(from: from, to: to, start: all.count, limit: pageSize)
+            all += page
+            if page.count < pageSize { return all }
+        }
+    }
+}
+
 extension GarminClient: GarminActivityService {
     static let activitiesPath = "/activitylist-service/activities/search/activities"
     static func downloadPath(_ id: Int64) -> String { "/download-service/files/activity/\(id)" }

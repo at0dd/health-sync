@@ -117,14 +117,8 @@ public actor GarminSummaryIndex {
         if let fileURL { try? FileManager.default.removeItem(at: fileURL) }
     }
 
-    /// Every page of Activities on the days `from` through `to`.
     private func fetch(from: Date, to: Date) async throws -> [GarminActivity] {
-        var all: [GarminActivity] = []
-        while true {
-            let page = try await service.activities(from: from, to: to, start: all.count, limit: Self.pageSize)
-            all += page
-            if page.count < Self.pageSize { return all }
-        }
+        try await service.allActivities(from: from, to: to, pageSize: Self.pageSize)
     }
 
     /// Replaces everything that started in `span` with `fetched`, so deleted Activities go away.

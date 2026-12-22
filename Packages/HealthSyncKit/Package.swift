@@ -9,6 +9,7 @@ let package = Package(
         .library(name: "HealthStore", targets: ["HealthStore"]),
         .library(name: "GarminClient", targets: ["GarminClient"]),
         .library(name: "FITCodec", targets: ["FITCodec"]),
+        .library(name: "SyncEngine", targets: ["SyncEngine"]),
     ],
     dependencies: [
         .package(url: "https://github.com/garmin/fit-swift-sdk.git", from: "21.223.0"),
@@ -22,9 +23,12 @@ let package = Package(
         .target(name: "GarminClient", dependencies: ["Core"]),
         // Reading (and, for generated data, writing) FIT activity files.
         .target(name: "FITCodec", dependencies: ["Core", .product(name: "FITSwiftSDK", package: "fit-swift-sdk")]),
+        // Imports: the queue, Staging and writing to Apple Health.
+        .target(name: "SyncEngine", dependencies: ["Core", "FITCodec", "GarminClient", "HealthStore"]),
         .testTarget(name: "CoreTests", dependencies: ["Core"]),
         .testTarget(name: "FITCodecTests", dependencies: ["FITCodec"]),
         .testTarget(name: "GarminClientTests", dependencies: ["GarminClient"]),
         .testTarget(name: "HealthStoreTests", dependencies: ["HealthStore"]),
+        .testTarget(name: "SyncEngineTests", dependencies: ["SyncEngine"]),
     ]
 )

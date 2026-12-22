@@ -1,5 +1,6 @@
 import GarminClient
 import HealthStore
+import SyncEngine
 import SwiftUI
 import UserNotifications
 
@@ -8,12 +9,13 @@ struct HealthSyncApp: App {
     @State private var model: ActivitiesModel
     @State private var router: AppRouter
     @State private var garmin: GarminConnection
+    @State private var imports: ImportModel
     private let notificationRouter: NotificationRouter
 
     init() {
         let isSample = UserDefaults.standard.bool(forKey: "SampleData") || !HealthKitWorkoutStore.isAvailable
         let garmin: GarminConnection
-        let store: any WorkoutStore
+        let store: any WorkoutStore & WorkoutWriter
         if isSample {
             // Generated sample data replaces Apple Health and Garmin, e.g. in the Simulator, which has no workouts.
             var sample = SampleWorkouts.generate(count: 120, endingAt: .now)
@@ -28,6 +30,12 @@ struct HealthSyncApp: App {
         _model = State(initialValue: ActivitiesModel(
             store: store, garmin: garmin, garminIndexURL: isSample ? nil : GarminSummaryIndex.defaultFileURL
         ))
+        _imports = State(initialValue: ImportModel(
+            store: store, garmin: garmin,
+            staging: isSample ? Staging(directory: URL.temporaryDirectory.appending(path: "SampleStaging")) : .default,
+            queueURL: isSample ? nil : ImportQueue.defaultFileURL,
+            defaults: isSample ? UserDefaults(suiteName: "SampleData")! : .standard
+        ))
 
         let router = AppRouter()
         _router = State(initialValue: router)
@@ -36,6 +44,11 @@ struct HealthSyncApp: App {
         #if DEBUG
         // `-OpenGarminSettings YES` opens Settings › Garmin, for screenshots without tapping.
         if UserDefaults.standard.bool(forKey: "OpenGarminSettings") { router.openGarminSettings() }
+        // `-ShowImportPreview YES` opens Transfers › Import from Garmin › Preview (last 30 days);
+        // add `-AutoImport YES` to start the Import too.
+        if UserDefaults.standard.bool(forKey: "ShowImportPreview") || UserDefaults.standard.bool(forKey: "OpenTransfers") {
+            router.selectedTab = .transfers
+        }
         #endif
     }
 
@@ -45,6 +58,7 @@ struct HealthSyncApp: App {
                 .environment(model)
                 .environment(router)
                 .environment(garmin)
+                .environment(imports)
         }
     }
 

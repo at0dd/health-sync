@@ -13,6 +13,11 @@ public struct SourceApp: Codable, Sendable, Hashable, Identifiable {
     }
 }
 
+extension SourceApp {
+    /// HealthSync itself, as the Source App of the Workouts it imports.
+    public static let healthSync = SourceApp(bundleIdentifier: "io.atodd.healthsync", name: "HealthSync")
+}
+
 /// A Workout's Summary: headline figures without its Measurements.
 /// Values are stored in SI-style base units (metres, seconds, kilocalories, bpm, watts, rpm);
 /// conversion to the user's preferred units happens only for display.
@@ -32,6 +37,9 @@ public struct WorkoutSummary: Codable, Sendable, Hashable, Identifiable {
     public var averagePowerWatts: Double?
     public var maximumPowerWatts: Double?
     public var averageCadence: Double?
+    /// Apple Health's `HKMetadataKeySyncIdentifier`: "garmin:<activity ID>" on Workouts HealthSync imported,
+    /// and on a Garmin Activity's own Summary, so the two are always recognised as the same Activity.
+    public var syncIdentifier: String?
 
     public init(
         id: UUID,
@@ -47,7 +55,8 @@ public struct WorkoutSummary: Codable, Sendable, Hashable, Identifiable {
         maximumHeartRate: Double? = nil,
         averagePowerWatts: Double? = nil,
         maximumPowerWatts: Double? = nil,
-        averageCadence: Double? = nil
+        averageCadence: Double? = nil,
+        syncIdentifier: String? = nil
     ) {
         self.id = id
         self.kind = kind
@@ -63,6 +72,7 @@ public struct WorkoutSummary: Codable, Sendable, Hashable, Identifiable {
         self.averagePowerWatts = averagePowerWatts
         self.maximumPowerWatts = maximumPowerWatts
         self.averageCadence = averageCadence
+        self.syncIdentifier = syncIdentifier
     }
 
     public var duration: TimeInterval { end.timeIntervalSince(start) }
