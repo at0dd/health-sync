@@ -5,7 +5,7 @@ struct SettingsView: View {
     @Environment(GarminConnection.self) private var garmin
     @State private var path: [Destination] = []
 
-    enum Destination: Hashable { case appleHealth, garmin }
+    enum Destination: Hashable { case appleHealth, garmin, mergePriority }
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -20,6 +20,14 @@ struct SettingsView: View {
                     LabeledContent("Strava", value: "Coming soon")
                 }
 
+                Section {
+                    NavigationLink("Merge Priority", value: Destination.mergePriority)
+                } header: {
+                    Text("Duplicates")
+                } footer: {
+                    Text("Which copy a merge takes heart rate, power and other data from.")
+                }
+
                 Section("About") {
                     LabeledContent("Version", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "–")
                 }
@@ -29,6 +37,7 @@ struct SettingsView: View {
                 switch destination {
                 case .appleHealth: AppleHealthSettingsView()
                 case .garmin: GarminSettingsView()
+                case .mergePriority: MergePriorityView()
                 }
             }
             .onChange(of: router.showGarminSettings, initial: true) {

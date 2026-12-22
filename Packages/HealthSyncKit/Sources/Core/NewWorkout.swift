@@ -14,6 +14,8 @@ public struct NewWorkout: Sendable, Hashable {
     /// `HKMetadataKeySyncIdentifier`, e.g. "garmin:123". Saving again with a higher `syncVersion` replaces the Workout.
     public var syncIdentifier: String
     public var syncVersion: Int
+    /// Made by merging a Duplicate Group, rather than imported from one record.
+    public var isMerge: Bool
 
     public init(
         kind: ActivityKind,
@@ -25,7 +27,8 @@ public struct NewWorkout: Sendable, Hashable {
         measurements: [MeasurementSeries],
         route: [RoutePoint],
         syncIdentifier: String,
-        syncVersion: Int = 1
+        syncVersion: Int = 1,
+        isMerge: Bool = false
     ) {
         self.kind = kind
         self.isIndoor = isIndoor
@@ -37,5 +40,6 @@ public struct NewWorkout: Sendable, Hashable {
         self.route = route
         self.syncIdentifier = syncIdentifier
         self.syncVersion = syncVersion
+        self.isMerge = isMerge
     }
 }

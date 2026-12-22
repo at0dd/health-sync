@@ -78,7 +78,7 @@ enum ImportRange: String, CaseIterable, Identifiable {
     }
 }
 
-/// The Preview: New Activities (each can be turned off), Duplicates already in Apple Health, and Skipped ones with reasons.
+/// The Preview: New Activities and Merges (each can be turned off), and Skipped ones with reasons.
 struct ImportPreviewView: View {
     let range: DateInterval
     let onImported: () -> Void
@@ -87,6 +87,9 @@ struct ImportPreviewView: View {
     @State private var preview: ImportPreview?
     @State private var loadError: String?
     @State private var selected: Set<Int64> = []
+    @State private var selectedMerges: Set<Int64> = []
+    /// Merges whose sources the user changed, by Garmin activity ID.
+    @State private var editedMerges: [Int64: MergeRequest] = [:]
     @State private var isStarting = false
     @State private var startError: String?
 
@@ -160,17 +163,33 @@ struct ImportPreviewView: View {
             if !preview.duplicates.isEmpty {
                 Section {
                     ForEach(preview.duplicates) { duplicate in
-                        VStack(alignment: .leading, spacing: 2) {
-                            GarminActivityRow(activity: duplicate.activity, units: activities.units)
-                            Text("In Apple Health from \(duplicate.workouts.map(\.source.name).uniqued().formatted(.list(type: .and)))")
-                                .font(.caption)
-                                .foregroundStyle(.orange)
+                        let merge = editedMerges[duplicate.id] ?? duplicate.merge
+                        HStack(spacing: 12) {
+                            Button {
+                                if selectedMerges.contains(duplicate.id) { selectedMerges.remove(duplicate.id) } else { selectedMerges.insert(duplicate.id) }
+                            } label: {
+                                Image(systemName: selectedMerges.contains(duplicate.id) ? "checkmark.circle.fill" : "circle")
+                                    .font(.title3)
+                                    .foregroundStyle(selectedMerges.contains(duplicate.id) ? Color.accentColor : .secondary)
+                            }
+                            .buttonStyle(.borderless)
+                            .accessibilityLabel(selectedMerges.contains(duplicate.id) ? "Merge" : "Don't merge")
+                            NavigationLink {
+                                MergeView(request: merge, confirmTitle: "Done") { editedMerges[duplicate.id] = $0 }
+                            } label: {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    GarminActivityRow(activity: duplicate.activity, units: activities.units)
+                                    Text(MergeDescription.text(merge))
+                                        .font(.caption)
+                                        .foregroundStyle(.orange)
+                                }
+                            }
                         }
                     }
                 } header: {
-                    Text("Already in Apple Health · \(preview.duplicates.count)")
+                    Text("Merge with Apple Health · \(preview.duplicates.count)")
                 } footer: {
-                    Text("Another app already saved these. They aren't imported, so nothing appears twice. Merging them, to add power and cadence, comes in a later update.")
+                    Text("Another app already saved these. Merging saves one workout with Garmin's power and cadence. Tap a ride to choose where each part comes from. You delete the other app's copy afterwards, from the Cleanup Checklist in Transfers.")
                 }
             }
             if !preview.skipped.isEmpty {
@@ -194,15 +213,25 @@ struct ImportPreviewView: View {
                     if isStarting {
                         ProgressView()
                     } else {
-                        Text(selected.isEmpty ? "Nothing to Import" : "Import \(selected.count) to Apple Health")
+                        Text(buttonTitle)
                     }
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 6)
             }
             .buttonStyle(.glassProminent)
-            .disabled(selected.isEmpty || isStarting)
+            .disabled((selected.isEmpty && selectedMerges.isEmpty) || isStarting)
             .padding()
+        }
+    }
+
+    /// "Import 3 and Merge 2", "Import 3 to Apple Health", "Merge 2" or "Nothing Selected".
+    private var buttonTitle: String {
+        switch (selected.count, selectedMerges.count) {
+        case (0, 0): "Nothing Selected"
+        case (let imports, 0): "Import \(imports) to Apple Health"
+        case (0, let merges): "Merge \(merges)"
+        case (let imports, let merges): "Import \(imports) and Merge \(merges)"
         }
     }
 
@@ -212,6 +241,7 @@ struct ImportPreviewView: View {
             let result = try await imports.buildPreview(range: range)
             preview = result
             selected = Set(result.new.map(\.id))
+            selectedMerges = Set(result.duplicates.map(\.id))
             #if DEBUG
             if UserDefaults.standard.bool(forKey: "AutoImport") { await startImport(result) }
             #endif
@@ -225,7 +255,10 @@ struct ImportPreviewView: View {
         isStarting = true
         defer { isStarting = false }
         do {
-            try await imports.start(preview.new.filter { selected.contains($0.id) })
+            try await imports.start(
+                preview.new.filter { selected.contains($0.id) },
+                merges: preview.duplicates.filter { selectedMerges.contains($0.id) }.map { editedMerges[$0.id] ?? $0.merge }
+            )
             onImported()
         } catch {
             startError = error.localizedDescription
@@ -239,12 +272,23 @@ struct GarminActivityRow: View {
     let units: UnitPreferences
 
     var body: some View {
+        SummaryRow(title: activity.name.isEmpty ? activity.typeName : activity.name, summary: activity.summary, units: units)
+    }
+}
+
+/// A title over a Summary's date, distance and duration, with the activity type's icon.
+struct SummaryRow: View {
+    let title: String
+    let summary: WorkoutSummary
+    let units: UnitPreferences
+
+    var body: some View {
         HStack(spacing: 10) {
-            Image(systemName: activity.kind.symbolName)
-                .foregroundStyle(activity.kind.color)
+            Image(systemName: summary.kind.symbolName)
+                .foregroundStyle(summary.kind.color)
                 .frame(width: 28)
             VStack(alignment: .leading, spacing: 1) {
-                Text(activity.name.isEmpty ? activity.typeName : activity.name)
+                Text(title)
                     .lineLimit(1)
                 Text(details)
                     .font(.caption)
@@ -255,9 +299,9 @@ struct GarminActivityRow: View {
     }
 
     private var details: String {
-        var parts = [activity.start.formatted(date: .abbreviated, time: .shortened)]
-        if let meters = activity.distanceMeters, meters > 0 { parts.append(Format.distance(meters: meters, units: units)) }
-        parts.append(Format.duration(activity.duration))
+        var parts = [summary.start.formatted(date: .abbreviated, time: .shortened)]
+        if let meters = summary.distanceMeters, meters > 0 { parts.append(Format.distance(meters: meters, units: units)) }
+        parts.append(Format.duration(summary.duration))
         return parts.joined(separator: " · ")
     }
 }

@@ -65,7 +65,14 @@ struct ActivitiesView: View {
             // `-OpenFirstRide YES` opens the newest outdoor ride, for screenshots without tapping.
             // With Garmin connected it waits for Garmin's Refresh and opens a ride shown from Garmin.
             .onChange(of: model.activities.map(\.id)) {
-                guard UserDefaults.standard.bool(forKey: "OpenFirstRide"), path.isEmpty else { return }
+                guard path.isEmpty else { return }
+                // `-OpenFirstDuplicate YES` opens the newest Activity that needs merging.
+                if UserDefaults.standard.bool(forKey: "OpenFirstDuplicate"), model.showsGarmin,
+                   let duplicate = model.activities.first(where: { $0.needsMerge && !$0.garminActivities.isEmpty }) {
+                    path = [duplicate]
+                    return
+                }
+                guard UserDefaults.standard.bool(forKey: "OpenFirstRide") else { return }
                 let rides = model.activities.filter { $0.summary.kind == .cycling && !$0.summary.isIndoor }
                 if let ride = model.showsGarmin ? rides.first(where: { $0.primary.service == .garmin }) : rides.first {
                     path = [ride]
@@ -138,4 +145,5 @@ private struct PlaceholderRows: View {
 #Preview {
     ActivitiesView()
         .environment(ActivitiesModel.preview)
+        .environment(ImportModel.preview)
 }

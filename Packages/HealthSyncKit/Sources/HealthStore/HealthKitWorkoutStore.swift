@@ -68,7 +68,7 @@ public final class HealthKitWorkoutStore: WorkoutStore {
     }
 
     public func measurements(for workoutID: UUID) async throws -> [MeasurementSeries] {
-        guard let workout = try await workout(id: workoutID) else { return [] }
+        guard let workout = try await healthKitWorkout(id: workoutID) else { return [] }
         // Each kind is a separate Apple Health query; run them in parallel.
         return try await withThrowingTaskGroup(of: MeasurementSeries?.self) { group in
             for (kind, types) in Self.measurementTypes {
@@ -90,7 +90,7 @@ public final class HealthKitWorkoutStore: WorkoutStore {
     }
 
     public func route(for workoutID: UUID) async throws -> [RoutePoint] {
-        guard let workout = try await workout(id: workoutID) else { return [] }
+        guard let workout = try await healthKitWorkout(id: workoutID) else { return [] }
         return try await route(of: workout)
     }
 
@@ -146,13 +146,21 @@ public final class HealthKitWorkoutStore: WorkoutStore {
         return NSCompoundPredicate(andPredicateWithSubpredicates: parts)
     }
 
-    private func workout(id: UUID) async throws -> HKWorkout? {
+    public func workout(id: UUID) async throws -> WorkoutSummary? {
+        try await healthKitWorkout(id: id).map(Self.summary(of:))
+    }
+
+    func healthKitWorkout(id: UUID) async throws -> HKWorkout? {
         let descriptor = HKSampleQueryDescriptor(
             predicates: [.workout(HKQuery.predicateForObject(with: id))],
             sortDescriptors: [],
             limit: 1
         )
-        return try await descriptor.result(for: store).first
+        do {
+            return try await descriptor.result(for: store).first
+        } catch let error as HKError where error.code == .errorDatabaseInaccessible {
+            throw WorkoutWriteError.healthLocked
+        }
     }
 
     /// Samples linked to the workout; if the Source App didn't link any, samples from the same app during the workout.
@@ -231,7 +239,8 @@ public final class HealthKitWorkoutStore: WorkoutStore {
             averagePowerWatts: power?.averageQuantity()?.doubleValue(for: .watt()),
             maximumPowerWatts: power?.maximumQuantity()?.doubleValue(for: .watt()),
             averageCadence: statistics(.cyclingCadence)?.averageQuantity()?.doubleValue(for: bpm),
-            syncIdentifier: workout.metadata?[HKMetadataKeySyncIdentifier] as? String
+            syncIdentifier: workout.metadata?[HKMetadataKeySyncIdentifier] as? String,
+            isMerge: (workout.metadata?[mergeMetadataKey] as? Bool) ?? false
         )
     }
 }

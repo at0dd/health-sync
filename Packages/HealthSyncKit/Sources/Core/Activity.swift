@@ -75,9 +75,26 @@ public struct Activity: Sendable, Hashable, Identifiable {
         return Service.allCases.filter(present.contains)
     }
 
-    /// More than one Workout in Apple Health for the same Activity: one should be merged or deleted.
-    /// (One Workout plus the Garmin Activity it came from is normal, not a duplicate.)
-    public var hasDuplicateWorkouts: Bool { workouts.count > 1 }
+    /// Workouts other apps saved. HealthSync can't change or delete these.
+    public var otherAppsWorkouts: [WorkoutSummary] { workouts.filter { $0.source != .healthSync } }
+
+    /// The Workout HealthSync saved by merging this group, if it has been merged.
+    public var mergedWorkout: WorkoutSummary? { workouts.first(where: \.isMerge) }
+
+    /// Apple Health holds more than one copy of this Activity and it hasn't been merged yet.
+    /// One Workout plus the Garmin Activity it came from is normal, not a duplicate; the Garmin
+    /// Activity and HealthSync's import of it count as one copy.
+    public var needsMerge: Bool {
+        guard mergedWorkout == nil else { return false }
+        let hasGarminCopy = !garminActivities.isEmpty || workouts.contains { $0.source == .healthSync }
+        return otherAppsWorkouts.count + (hasGarminCopy ? 1 : 0) >= 2
+    }
+
+    /// Merged, but other apps' Workouts it replaced are still in Apple Health, waiting to be deleted by hand.
+    public var awaitsCleanup: Bool { mergedWorkout != nil && !otherAppsWorkouts.isEmpty }
+
+    /// Kept for the list badge: the Activity needs merging.
+    public var hasDuplicateWorkouts: Bool { needsMerge }
 
     /// A Workout that can draw a route without downloading anything, if there is one.
     public var routeWorkout: WorkoutSummary? {

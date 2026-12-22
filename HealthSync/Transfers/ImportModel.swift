@@ -17,6 +17,8 @@ final class ImportModel {
     /// Garmin Connect saved a Workout to Apple Health after HealthSync started importing:
     /// its own sync is probably still on, which will create duplicates.
     private(set) var garminConnectStillSyncing = false
+    /// Other apps' Workouts replaced by a Merge, for the user to delete in the Health app.
+    private(set) var cleanup: [CleanupChecklist.Item] = []
 
     typealias Store = any WorkoutStore & WorkoutWriter
     private let store: Store
@@ -24,6 +26,7 @@ final class ImportModel {
     private let staging: Staging
     private let queueURL: URL?
     private let defaults: UserDefaults
+    private let checklist: CleanupChecklist
     private var queue: ImportQueue?
     private var runTask: Task<Void, Never>?
     private var retryTask: Task<Void, Never>?
@@ -32,13 +35,21 @@ final class ImportModel {
     static let rateLimitPause: Duration = .seconds(5 * 60)
     static let garminConnectBundleID = "com.garmin.connect.mobile"
     private static let firstImportKey = "import.firstImportedAt"
+    private static let mergePriorityKey = "merge.priority"
 
-    init(store: Store, garmin: GarminConnection, staging: Staging, queueURL: URL?, defaults: UserDefaults = .standard) {
+    init(store: Store, garmin: GarminConnection, staging: Staging, queueURL: URL?, checklistURL: URL?, defaults: UserDefaults = .standard) {
         self.store = store
         self.garmin = garmin
         self.staging = staging
         self.queueURL = queueURL
         self.defaults = defaults
+        checklist = CleanupChecklist(fileURL: checklistURL)
+        mergePriority = (defaults.stringArray(forKey: Self.mergePriorityKey)).map(MergePriority.init(order:)) ?? .default
+    }
+
+    /// Which record supplies each part of a Merge, best first (Settings › Merge Priority).
+    var mergePriority: MergePriority {
+        didSet { defaults.set(mergePriority.order, forKey: Self.mergePriorityKey) }
     }
 
     var hasPending: Bool { state.hasPending }
@@ -46,17 +57,18 @@ final class ImportModel {
     var hasFailures: Bool { state.hasFailures }
     var total: Int { state.running.reduce(0) { $0 + $1.items.count } }
     var finishedCount: Int { total - state.pending.count }
-    /// The Activity being imported now.
-    var current: GarminActivity? { isRunning ? state.pending.first?.activity : nil }
+    /// The item being imported or merged now.
+    var current: ImportQueue.Item? { isRunning ? state.pending.first : nil }
 
     /// Call at launch and whenever the Garmin key changes: picks up the saved queue and resumes it.
     func garminChanged() async {
         runTask?.cancel()
         await runTask?.value
         let service: any GarminActivityService = garmin.activityService() ?? UnavailableGarmin()
-        let queue = ImportQueue(service: service, writer: store, staging: staging, fileURL: queueURL)
+        let queue = ImportQueue(service: service, writer: store, staging: staging, fileURL: queueURL, checklist: checklist)
         self.queue = queue
         await queue.removeExpired()
+        await reconcileCleanup()
         state = await queue.state
         pause = nil
         resume()
@@ -75,15 +87,17 @@ final class ImportModel {
         }
     }
 
-    private func update(_ state: ImportQueue.State) {
+    private func update(_ state: ImportQueue.State) async {
         self.state = state
+        // A Merge may have added to the Cleanup Checklist.
+        cleanup = await checklist.items
         if state.importedCount > 0, defaults.object(forKey: Self.firstImportKey) == nil {
             defaults.set(Date.now, forKey: Self.firstImportKey)
         }
     }
 
     private func finish(_ outcome: ImportQueue.Outcome, state: ImportQueue.State) async {
-        update(state)
+        await update(state)
         runTask = nil
         isRunning = false
         switch outcome {
@@ -113,7 +127,7 @@ final class ImportModel {
     }
 
     /// Tries a Transfer's failed rides again: those in `itemIDs`, or all of them.
-    func retry(_ transfer: ImportQueue.Transfer, itemIDs: Set<Int64>? = nil) async {
+    func retry(_ transfer: ImportQueue.Transfer, itemIDs: Set<String>? = nil) async {
         guard let queue else { return }
         await queue.retry(transfer.id, itemIDs: itemIDs)
         state = await queue.state
@@ -141,7 +155,7 @@ final class ImportModel {
         guard let service = garmin.activityService() else { throw GarminError.keyRejected }
         async let garminActivities = service.allActivities(from: range.start, to: range.end)
         async let workouts = workouts(in: range)
-        return ImportPreview(garmin: try await garminActivities, workouts: try await workouts, queued: state.queuedIDs)
+        return ImportPreview(garmin: try await garminActivities, workouts: try await workouts, queued: state.queuedIDs, priority: mergePriority)
     }
 
     /// Every Workout in Apple Health over `range`, widened by a day so Activities near the edges still match.
@@ -157,14 +171,40 @@ final class ImportModel {
         return all
     }
 
-    /// Asks for permission to save Workouts (the first time), then queues `activities` and starts importing.
-    func start(_ activities: [GarminActivity]) async throws {
+    /// Asks for permission to save Workouts (the first time), then queues the Imports and Merges and starts.
+    func start(_ activities: [GarminActivity], merges: [MergeRequest] = []) async throws {
         guard let queue else { return }
         try await store.requestWriteAuthorization()
         guard await store.canWriteWorkouts() else { throw WorkoutWriteError.notAuthorized }
-        await queue.enqueue(activities)
+        await queue.enqueue(activities.map(ImportQueue.Item.Action.importGarmin) + merges.map(ImportQueue.Item.Action.merge))
         state = await queue.state
         resume()
+    }
+
+    /// Whether a Merge of this Activity is waiting or running.
+    func isMerging(_ activity: Activity) -> Bool {
+        let id = MergeRequest(activity: activity).id
+        return state.pending.contains { $0.id == id }
+    }
+
+    // MARK: - Cleanup Checklist
+
+    /// Ticks off Workouts the user has deleted in the Health app.
+    func reconcileCleanup() async {
+        cleanup = await checklist.reconcile(with: store)
+    }
+
+    /// Removes an item without it being deleted, e.g. when the user wants to keep that Workout.
+    func dismissCleanup(_ item: CleanupChecklist.Item) async {
+        await checklist.remove([item.id])
+        cleanup = await checklist.items
+    }
+
+    /// Keeps the Cleanup Checklist current while the app is open.
+    func observeHealthChanges() async {
+        for await _ in store.changes() {
+            await reconcileCleanup()
+        }
     }
 
     // MARK: - Garmin Connect's own sync

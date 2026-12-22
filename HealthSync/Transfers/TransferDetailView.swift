@@ -27,7 +27,7 @@ struct TransferDetailView: View {
                     Section {
                         ForEach(failed) { item in
                             VStack(alignment: .leading, spacing: 6) {
-                                GarminActivityRow(activity: item.activity, units: activities.units)
+                                SummaryRow(title: item.title, summary: item.summary, units: activities.units)
                                 if case .failed(let message) = item.status {
                                     Text(message)
                                         .font(.subheadline)
@@ -53,11 +53,19 @@ struct TransferDetailView: View {
                         }
                     }
                 }
-                let imported = transfer.imported
+                let merged = transfer.imported.filter(\.isMerge)
+                if !merged.isEmpty {
+                    Section("Merged in Apple Health") {
+                        ForEach(merged) { item in
+                            SummaryRow(title: item.title, summary: item.summary, units: activities.units)
+                        }
+                    }
+                }
+                let imported = transfer.imported.filter { !$0.isMerge }
                 if !imported.isEmpty {
                     Section("Imported to Apple Health") {
                         ForEach(imported) { item in
-                            GarminActivityRow(activity: item.activity, units: activities.units)
+                            SummaryRow(title: item.title, summary: item.summary, units: activities.units)
                         }
                     }
                 }

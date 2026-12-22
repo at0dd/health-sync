@@ -4,90 +4,109 @@ import HealthStore
 import MapKit
 import SwiftUI
 
-/// An Activity's summary, route and charts. When the Activity has several records (a Duplicate Group,
-/// or a Workout plus its Garmin Activity), a menu switches between them; the best record is shown first.
-/// A Garmin Activity's FIT file is downloaded when it's shown and kept in memory only.
+/// An Activity's summary, route and charts. When it has several records (a Duplicate Group, or a
+/// Workout plus its Garmin Activity) they're compared side by side: a column each in the stats
+/// table and a line each on the charts. Chips show or hide each record. A Garmin Activity's FIT file
+/// is downloaded when the screen opens and kept in memory only.
 struct ActivityDetailView: View {
     let activity: Activity
     @Environment(ActivitiesModel.self) private var model
-    @State private var selectedRecordID: ActivityRecord.ID?
-    @State private var content: DetailContent?
-    @State private var loadError: String?
+    @Environment(ImportModel.self) private var imports
+    @State private var loaded: [ActivityRecord.ID: DetailContent] = [:]
+    @State private var failures: [ActivityRecord.ID: String] = [:]
+    /// `nil` until the user changes it; HealthSync's import of a Garmin Activity is hidden at first, as it repeats the FIT file.
+    @State private var hiddenChoice: Set<ActivityRecord.ID>?
     @State private var attempt = 0
     /// Shared across charts so dragging on one shows the same moment on all of them and on the map.
     @State private var selectedDate: Date?
+    @State private var showingMerge = false
 
     /// The Activity as it is now: a record may have joined its group since the screen opened,
     /// e.g. when Garmin's Refresh finishes.
     private var current: Activity { model.latest(activity) }
+    private var records: [ActivityRecord] { current.records }
+    private var isComparing: Bool { records.count > 1 }
 
-    private var record: ActivityRecord {
-        current.records.first { $0.id == selectedRecordID } ?? current.primary
+    private var hidden: Set<ActivityRecord.ID> {
+        if let hiddenChoice { return hiddenChoice }
+        guard !current.garminActivities.isEmpty else { return [] }
+        return Set(records.filter {
+            if case .workout(let workout) = $0 { workout.source == .healthSync && !workout.isMerge } else { false }
+        }.map(\.id))
     }
-    private var workout: WorkoutSummary { record.summary }
+    private var shown: [ActivityRecord] { records.filter { !hidden.contains($0.id) } }
+
+    private func color(_ record: ActivityRecord) -> Color { RecordStyle.color(record, among: records) }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 header
-                if let content, content.mapCoordinates.count > 1 {
+                if isComparing { sourceChips }
+                mergeStatus
+                if let route = routeContent {
                     RouteMap(
-                        coordinates: content.mapCoordinates,
-                        bounds: content.mapBounds,
-                        color: workout.kind.color,
-                        highlighted: selectedDate.flatMap { content.route.nearest(to: $0) }
+                        coordinates: route.mapCoordinates,
+                        bounds: route.mapBounds,
+                        color: current.summary.kind.color,
+                        highlighted: selectedDate.flatMap { route.route.nearest(to: $0) }
                     )
                     .frame(height: 260)
                     .clipShape(.rect(cornerRadius: 20))
                 }
-                SummaryGrid(workout: workout, units: model.units)
-                if let content {
-                    ForEach(content.charts) { chart in
-                        MeasurementChart(chart: chart, start: workout.start, units: model.units, selectedDate: $selectedDate)
-                    }
-                } else if let loadError {
-                    ContentUnavailableView {
-                        Label("Couldn't Load Measurements", systemImage: "exclamationmark.triangle")
-                    } description: {
-                        Text(loadError)
-                    } actions: {
-                        Button("Try Again") { attempt += 1 }
-                    }
+                if isComparing {
+                    ComparisonTable(records: shown, color: color, units: model.units)
                 } else {
-                    VStack(spacing: 8) {
-                        ProgressView()
-                        if record.service == .garmin {
-                            Text("Downloading from Garmin…").font(.footnote).foregroundStyle(.secondary)
-                        }
-                    }
-                    .frame(maxWidth: .infinity)
+                    SummaryGrid(workout: current.summary, units: model.units)
                 }
+                charts
+                loadingState
             }
             .padding()
         }
         .navigationTitle(current.name)
         .navigationBarTitleDisplayMode(.inline)
-        .task(id: "\(record.id)-\(attempt)") {
-            content = nil
-            loadError = nil
-            selectedDate = nil
-            do {
-                content = try await load(record)
-            } catch is CancellationError {
-            } catch {
-                loadError = error.localizedDescription
+        .task(id: "\(records.map(\.id))-\(attempt)") { await loadRecords() }
+        .sheet(isPresented: $showingMerge) {
+            NavigationStack {
+                MergeView(request: MergeRequest(activity: current, priority: imports.mergePriority), confirmTitle: "Merge") { request in
+                    try await imports.start([], merges: [request])
+                }
+            }
+        }
+        #if DEBUG
+        .onAppear { if UserDefaults.standard.bool(forKey: "OpenMerge"), current.needsMerge { showingMerge = true } }
+        #endif
+    }
+
+    /// Loads every record not yet loaded, in parallel. Records keep their content when the group changes.
+    private func loadRecords() async {
+        failures = [:]
+        let missing = records.filter { loaded[$0.id] == nil }
+        await withTaskGroup(of: (ActivityRecord.ID, Result<DetailContent, Error>).self) { group in
+            for record in missing {
+                group.addTask {
+                    do {
+                        let data = try await model.recordData(record)
+                        return (record.id, .success(await DetailContent.make(series: data.measurements, route: data.route)))
+                    } catch {
+                        return (record.id, .failure(error))
+                    }
+                }
+            }
+            for await (id, result) in group {
+                switch result {
+                case .success(let content): loaded[id] = content
+                case .failure(let error) where !(error is CancellationError): failures[id] = error.localizedDescription
+                case .failure: break
+                }
             }
         }
     }
 
-    private func load(_ record: ActivityRecord) async throws -> DetailContent {
-        switch record {
-        case .workout(let workout):
-            return await DetailContent.load(workout.id, from: model.store)
-        case .garmin(let garminActivity):
-            let recording = try await model.garminRecording(for: garminActivity.id)
-            return await DetailContent.make(series: recording.measurements, route: recording.route)
-        }
+    /// The map comes from the best shown record with a route.
+    private var routeContent: DetailContent? {
+        imports.mergePriority.sorted(shown).lazy.compactMap { loaded[$0.id] }.first { $0.mapCoordinates.count > 1 }
     }
 
     private var header: some View {
@@ -95,25 +114,115 @@ struct ActivityDetailView: View {
             Text(current.start.formatted(.dateTime.weekday(.wide).day().month(.wide).year().hour().minute()))
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
-            if current.records.count > 1 {
-                Picker("Showing", selection: Binding(get: { record.id }, set: { selectedRecordID = $0 })) {
-                    ForEach(current.records) { record in
-                        Label(recordTitle(record), systemImage: record.service.symbolName).tag(record.id)
-                    }
-                }
-                .pickerStyle(.menu)
-                .labelsHidden()
-                .padding(.leading, -12)
-                if current.hasDuplicateWorkouts {
-                    Label("Apple Health has \(current.workouts.count) Workouts for this Activity.", systemImage: "square.on.square.fill")
-                        .font(.footnote)
-                        .foregroundStyle(.orange)
-                }
-            } else {
+            if !isComparing, let record = records.first {
                 Label(recordTitle(record), systemImage: record.service.symbolName)
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
+        }
+    }
+
+    /// One chip per record: tap to show or hide it. At least one stays shown.
+    private var sourceChips: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(records) { record in
+                    let isShown = !hidden.contains(record.id)
+                    Button {
+                        var next = hidden
+                        if isShown { next.insert(record.id) } else { next.remove(record.id) }
+                        if next.count < records.count { hiddenChoice = next }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: isShown ? "checkmark.circle.fill" : "circle")
+                                .foregroundStyle(color(record))
+                            Text(RecordStyle.label(record))
+                            if failures[record.id] != nil {
+                                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                            } else if loaded[record.id] == nil {
+                                ProgressView().controlSize(.mini)
+                            }
+                        }
+                        .font(.subheadline)
+                    }
+                    .buttonStyle(.glass)
+                    .accessibilityValue(isShown ? "Shown" : "Hidden")
+                }
+            }
+        }
+        .scrollClipDisabled()
+    }
+
+    @ViewBuilder private var mergeStatus: some View {
+        if imports.isMerging(current) {
+            Label("Merging into one workout…", systemImage: "arrow.triangle.merge")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+        } else if current.needsMerge {
+            VStack(alignment: .leading, spacing: 10) {
+                Label("\(copyCount) Copies of This Activity", systemImage: "square.on.square.fill")
+                    .font(.headline)
+                    .foregroundStyle(.orange)
+                Text("Merging saves one workout to Apple Health with the best of each. \(MergeDescription.text(MergeRequest(activity: current, priority: imports.mergePriority)))")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                Button("Merge into One Workout…") { showingMerge = true }
+                    .buttonStyle(.glassProminent)
+            }
+            .padding()
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(.orange.opacity(0.08), in: .rect(cornerRadius: 20))
+        } else if current.awaitsCleanup {
+            Label("Merged. Delete \(copies(of: current.otherAppsWorkouts.map(\.source.name))) in the Health app: see the Cleanup Checklist in Transfers.",
+                  systemImage: "checkmark.circle.fill")
+                .font(.footnote)
+                .foregroundStyle(.green)
+        }
+    }
+
+    private var copyCount: Int {
+        let hasGarminCopy = !current.garminActivities.isEmpty || current.workouts.contains { $0.source == .healthSync }
+        return current.otherAppsWorkouts.count + (hasGarminCopy ? 1 : 0)
+    }
+
+    @ViewBuilder private var charts: some View {
+        let kinds = MeasurementKind.allCases.filter { kind in
+            shown.contains { loaded[$0.id]?.charts.contains { $0.id == kind } ?? false }
+        }
+        let start = shown.map(\.summary.start).min() ?? current.start
+        ForEach(kinds, id: \.self) { kind in
+            let lines = shown.compactMap { record -> ComparisonChart.Line? in
+                guard let chart = loaded[record.id]?.charts.first(where: { $0.id == kind }) else { return nil }
+                return ComparisonChart.Line(id: record.id, label: RecordStyle.label(record), color: color(record), chart: chart)
+            }
+            if isComparing {
+                ComparisonChart(kind: kind, lines: lines, start: start, units: model.units, selectedDate: $selectedDate)
+            } else if let line = lines.first {
+                MeasurementChart(chart: line.chart, start: start, units: model.units, selectedDate: $selectedDate)
+            }
+        }
+    }
+
+    @ViewBuilder private var loadingState: some View {
+        if !failures.isEmpty {
+            ContentUnavailableView {
+                Label("Couldn't Load Measurements", systemImage: "exclamationmark.triangle")
+            } description: {
+                Text(failures.map { id, message in
+                    let label = records.first { $0.id == id }.map(RecordStyle.label) ?? ""
+                    return isComparing ? "\(label): \(message)" : message
+                }.sorted().joined(separator: "\n"))
+            } actions: {
+                Button("Try Again") { attempt += 1 }
+            }
+        } else if shown.contains(where: { loaded[$0.id] == nil }) {
+            VStack(spacing: 8) {
+                ProgressView()
+                if shown.contains(where: { $0.service == .garmin && loaded[$0.id] == nil }) {
+                    Text("Downloading from Garmin…").font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+            .frame(maxWidth: .infinity)
         }
     }
 
@@ -122,6 +231,137 @@ struct ActivityDetailView: View {
         switch record {
         case .workout(let workout): "\(Service.appleHealth.displayName) · \(workout.source.name)"
         case .garmin(let garminActivity): "\(Service.garmin.displayName) · \(garminActivity.typeName)"
+        }
+    }
+}
+
+/// One line per record on the same chart. The header shows each record's value under the finger, or its average.
+private struct ComparisonChart: View {
+    struct Line: Identifiable {
+        var id: ActivityRecord.ID
+        var label: String
+        var color: Color
+        var chart: ChartData
+    }
+
+    let kind: MeasurementKind
+    let lines: [Line]
+    let start: Date
+    let units: UnitPreferences
+    @Binding var selectedDate: Date?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(kind.displayName).font(.headline)
+                Spacer()
+                Text(selectedDate.map { Format.duration($0.timeIntervalSince(start)) } ?? "Avg")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+            HStack(spacing: 14) {
+                ForEach(lines) { line in
+                    HStack(spacing: 5) {
+                        Circle().fill(line.color).frame(width: 8, height: 8)
+                        Text(value(for: line).map { Format.value($0, kind: kind, units: units) } ?? "–")
+                            .font(.subheadline.monospacedDigit())
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityLabel(line.label)
+                }
+            }
+            Chart {
+                ForEach(lines) { line in
+                    ForEach(line.chart.points, id: \.date) { sample in
+                        LineMark(
+                            x: .value("Time", sample.date),
+                            y: .value(kind.displayName, units.displayValue(sample.value, for: kind)),
+                            series: .value("Source", line.label)
+                        )
+                        .foregroundStyle(line.color)
+                        .lineStyle(StrokeStyle(lineWidth: 1.5))
+                    }
+                }
+                if let selectedDate {
+                    RuleMark(x: .value("Selected", selectedDate))
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .chartXSelection(value: $selectedDate)
+            .chartXAxis {
+                AxisMarks(values: .automatic(desiredCount: 4)) { value in
+                    AxisGridLine()
+                    AxisValueLabel {
+                        if let date = value.as(Date.self) { Text(Format.duration(date.timeIntervalSince(start))) }
+                    }
+                }
+            }
+            .frame(height: 160)
+        }
+    }
+
+    /// The value under the finger (when that record has a reading within 30 seconds), otherwise the average.
+    private func value(for line: Line) -> Double? {
+        guard let selectedDate else { return line.chart.series.average }
+        guard let sample = line.chart.series.sample(nearest: selectedDate),
+              abs(sample.date.timeIntervalSince(selectedDate)) <= 30 else { return nil }
+        return sample.value
+    }
+}
+
+/// The records' Summaries side by side: one column each, a row per figure any of them has.
+private struct ComparisonTable: View {
+    let records: [ActivityRecord]
+    let color: (ActivityRecord) -> Color
+    let units: UnitPreferences
+
+    private struct Row: Identifiable {
+        var id: String { title }
+        var title: String
+        var value: (WorkoutSummary) -> String?
+    }
+
+    private var rows: [Row] {
+        [
+            Row(title: "Start") { $0.start.formatted(date: .omitted, time: .shortened) },
+            Row(title: "Duration") { Format.duration($0.duration) },
+            Row(title: "Distance") { s in s.distanceMeters.flatMap { $0 > 0 ? Format.distance(meters: $0, units: units) : nil } },
+            Row(title: "Avg Speed") { s in s.distanceMeters.flatMap { $0 > 0 && s.duration > 0 ? Format.speed(metersPerSecond: $0 / s.duration, units: units) : nil } },
+            Row(title: "Energy") { $0.activeEnergyKilocalories.map { Format.energy(kilocalories: $0, units: units) } },
+            Row(title: "Avg Heart Rate") { $0.averageHeartRate.map { "\(Int($0.rounded())) bpm" } },
+            Row(title: "Max Heart Rate") { $0.maximumHeartRate.map { "\(Int($0.rounded())) bpm" } },
+            Row(title: "Avg Power") { $0.averagePowerWatts.map { "\(Int($0.rounded())) W" } },
+            Row(title: "Max Power") { $0.maximumPowerWatts.map { "\(Int($0.rounded())) W" } },
+            Row(title: "Avg Cadence") { $0.averageCadence.map { "\(Int($0.rounded())) rpm" } },
+        ]
+    }
+
+    var body: some View {
+        let visible = rows.filter { row in records.contains { row.value($0.summary) != nil } }
+        ScrollView(.horizontal, showsIndicators: false) {
+            Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 10) {
+                GridRow {
+                    Color.clear.gridCellUnsizedAxes([.horizontal, .vertical])
+                    ForEach(records) { record in
+                        Text(RecordStyle.label(record))
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(color(record))
+                    }
+                }
+                Divider()
+                ForEach(visible) { row in
+                    GridRow {
+                        Text(row.title)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        ForEach(records) { record in
+                            Text(row.value(record.summary) ?? "—")
+                                .font(.subheadline.monospacedDigit())
+                                .foregroundStyle(row.value(record.summary) == nil ? .tertiary : .primary)
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -301,4 +541,5 @@ private struct MeasurementChart: View {
         ActivityDetailView(activity: Activity(records: [.workout(workout)]))
     }
     .environment(ActivitiesModel.preview)
+    .environment(ImportModel.preview)
 }

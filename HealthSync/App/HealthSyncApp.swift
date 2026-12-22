@@ -34,6 +34,7 @@ struct HealthSyncApp: App {
             store: store, garmin: garmin,
             staging: isSample ? Staging(directory: URL.temporaryDirectory.appending(path: "SampleStaging")) : .default,
             queueURL: isSample ? nil : ImportQueue.defaultFileURL,
+            checklistURL: isSample ? nil : CleanupChecklist.defaultFileURL,
             defaults: isSample ? UserDefaults(suiteName: "SampleData")! : .standard
         ))
 

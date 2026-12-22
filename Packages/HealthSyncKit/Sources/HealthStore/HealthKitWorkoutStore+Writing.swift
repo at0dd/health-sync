@@ -6,6 +6,9 @@ import HealthKit
 
 extension HealthKitWorkoutStore: WorkoutWriter {
     /// Everything an imported cycling Workout contains.
+    /// Marks Workouts HealthSync saved by merging a Duplicate Group.
+    static let mergeMetadataKey = "HealthSyncMerge"
+
     static let writeTypes: Set<HKSampleType> = [
         HKObjectType.workoutType(),
         HKSeriesType.workoutRoute(),
@@ -61,6 +64,7 @@ extension HealthKitWorkoutStore: WorkoutWriter {
             HKMetadataKeySyncIdentifier: workout.syncIdentifier,
             HKMetadataKeySyncVersion: workout.syncVersion,
             HKMetadataKeyIndoorWorkout: workout.isIndoor,
+            Self.mergeMetadataKey: workout.isMerge,
         ])
         try await builder.endCollection(at: workout.end)
         guard let saved = try await builder.finishWorkout() else {
@@ -82,6 +86,24 @@ extension HealthKitWorkoutStore: WorkoutWriter {
             try await routeBuilder.insertRouteData(Array(locations[start..<min(start + Self.routeBatchSize, locations.count)]))
         }
         try await routeBuilder.finishRoute(with: saved, metadata: nil)
+    }
+
+    public func deleteOwnWorkouts(_ ids: [UUID]) async throws {
+        do {
+            for id in ids {
+                guard let workout = try await healthKitWorkout(id: id),
+                      workout.sourceRevision.source.bundleIdentifier == HKSource.default().bundleIdentifier else { continue }
+                let linked = HKQuery.predicateForObjects(from: workout)
+                for type in Self.writeTypes where type != HKObjectType.workoutType() {
+                    _ = try await store.deleteObjects(of: type, predicate: linked)
+                }
+                try await store.delete(workout)
+            }
+        } catch let error as HKError where error.code == .errorDatabaseInaccessible {
+            throw WorkoutWriteError.healthLocked
+        } catch let error as HKError where error.code == .errorAuthorizationDenied || error.code == .errorAuthorizationNotDetermined {
+            throw WorkoutWriteError.notAuthorized
+        }
     }
 
     /// One sample per reading for each Measurement, plus the totals for distance and energy.
