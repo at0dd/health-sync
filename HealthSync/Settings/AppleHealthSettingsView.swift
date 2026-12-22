@@ -11,7 +11,19 @@ struct AppleHealthSettingsView: View {
         Form {
             Section {
                 LabeledContent("Workouts", value: Self.label(write: access.workouts))
-                LabeledContent("Heart Rate, Power, Cadence, Speed", value: Self.label(write: access.measurements))
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Measurements")
+                        Text("Heart rate, power, cadence, speed")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Text(Self.label(write: access.measurements))
+                        .foregroundStyle(.secondary)
+                        .layoutPriority(1)
+                }
+                .accessibilityElement(children: .combine)
                 LabeledContent("Routes", value: Self.label(write: access.routes))
             } header: {
                 Text("Access")
