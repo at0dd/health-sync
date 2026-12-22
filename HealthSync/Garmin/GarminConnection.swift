@@ -11,11 +11,16 @@ final class GarminConnection {
     private(set) var expiry: KeyExpiry?
     /// Set when Garmin refuses the key. Garmin features pause until a new key is entered.
     private(set) var isKeyRejected: Bool
+    /// Goes up whenever the key is added, replaced, rejected, accepted again or removed,
+    /// so the Activities list knows to reconnect.
+    private(set) var keyGeneration = 0
 
     private let secretStore: any SecretStore
     private let defaults: UserDefaults
     private let reminders: KeyReminderScheduler
     private let makeClient: @Sendable (String) -> GarminClient
+    /// Generated Garmin data used instead of the real API in sample data mode.
+    private let sampleService: (any GarminActivityService)?
 
     private enum Keys {
         static let expiresOn = "garmin.key.expiresOn"
@@ -27,8 +32,10 @@ final class GarminConnection {
         secretStore: any SecretStore = KeychainSecretStore.garminAPIKey,
         defaults: UserDefaults = .standard,
         reminders: KeyReminderScheduler = KeyReminderScheduler(),
-        makeClient: @escaping @Sendable (String) -> GarminClient = { GarminClient(apiKey: $0) }
+        makeClient: @escaping @Sendable (String) -> GarminClient = { GarminClient(apiKey: $0) },
+        sampleService: (any GarminActivityService)? = nil
     ) {
+        self.sampleService = sampleService
         self.secretStore = secretStore
         self.defaults = defaults
         self.reminders = reminders
@@ -73,10 +80,11 @@ final class GarminConnection {
     /// Throws `GarminError.keyRejected` (or another error) without saving anything if the check fails.
     func connect(apiKey: String, expiresOn: Date) async throws {
         let key = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        try await makeClient(key).verifyKey()
+        if sampleService == nil { try await makeClient(key).verifyKey() }
         try secretStore.write(key)
         hasKey = true
         isKeyRejected = false
+        keyGeneration += 1
         defaults.set(false, forKey: Keys.rejected)
         let lead = expiry?.leadTime ?? .default
         setExpiry(KeyExpiry(expiresOn: expiresOn, leadTime: lead))
@@ -89,9 +97,10 @@ final class GarminConnection {
     func testConnection() async throws {
         guard let key = try secretStore.read() else { return }
         do {
-            try await makeClient(key).verifyKey()
+            if sampleService == nil { try await makeClient(key).verifyKey() }
             if isKeyRejected {
                 isKeyRejected = false
+                keyGeneration += 1
                 defaults.set(false, forKey: Keys.rejected)
                 await rescheduleReminders()
             }
@@ -105,6 +114,7 @@ final class GarminConnection {
     func markKeyRejected() async {
         guard !isKeyRejected else { return }
         isKeyRejected = true
+        keyGeneration += 1
         defaults.set(true, forKey: Keys.rejected)
         await reminders.cancelExpiryReminders()
         await reminders.notifyKeyRejected()
@@ -121,6 +131,7 @@ final class GarminConnection {
         try? secretStore.delete()
         hasKey = false
         isKeyRejected = false
+        keyGeneration += 1
         expiry = nil
         defaults.removeObject(forKey: Keys.expiresOn)
         defaults.removeObject(forKey: Keys.rejected)
@@ -128,10 +139,16 @@ final class GarminConnection {
         await reminders.cancelRejectedNotice()
     }
 
-    /// A client for the saved key, for Refresh and Import (later M2 pull requests).
+    /// A client for the saved key, for Refresh and Import. `nil` without a key or while it's rejected.
     func client() -> GarminClient? {
         guard !isKeyRejected, let key = (try? secretStore.read()) ?? nil else { return nil }
         return makeClient(key)
+    }
+
+    /// Where Garmin Activities come from: the API, or generated data in sample data mode.
+    func activityService() -> (any GarminActivityService)? {
+        guard hasKey, !isKeyRejected else { return nil }
+        return sampleService ?? client()
     }
 
     private func setExpiry(_ expiry: KeyExpiry) {

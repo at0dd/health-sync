@@ -3,9 +3,10 @@ import SwiftUI
 
 struct ActivitiesView: View {
     @Environment(ActivitiesModel.self) private var model
-    @State private var path: [WorkoutSummary] = []
+    @State private var path: [Activity] = []
 
     var body: some View {
+        @Bindable var model = model
         NavigationStack(path: $path) {
             List {
                 // The chips are the first row, not a fixed bar, so they scroll with the list
@@ -14,25 +15,35 @@ struct ActivitiesView: View {
                     .listRowInsets(EdgeInsets())
                     .listRowSeparator(.hidden)
                     .listRowBackground(Color.clear)
+                if let message = model.garminError {
+                    Label(message, systemImage: "exclamationmark.triangle.fill")
+                        .font(.footnote)
+                        .foregroundStyle(.orange)
+                        .listRowSeparator(.hidden)
+                }
                 if model.hasLoaded {
-                    let groups = model.workouts.groupedByMonth()
+                    let groups = model.activities.groupedByMonth()
                     ForEach(groups) { group in
                         Section {
-                            ForEach(group.workouts) { workout in
-                                NavigationLink(value: workout) {
-                                    WorkoutRow(workout: workout, units: model.units)
+                            ForEach(group.items) { activity in
+                                NavigationLink(value: activity) {
+                                    ActivityRow(activity: activity, units: model.units)
                                 }
                                 .onAppear {
-                                    if workout.id == model.workouts.last?.id {
+                                    if activity.id == model.activities.last?.id {
                                         Task { await model.loadMore() }
                                     }
                                 }
                             }
                         } header: {
-                            // The oldest loaded month may continue on the next page, so its count isn't known yet.
+                            // The oldest loaded month may continue once more is loaded, so its count isn't known yet.
                             let isComplete = group.id != groups.last?.id || !model.hasMore
-                            MonthHeader(month: group.month, count: isComplete ? group.workouts.count : nil)
+                            MonthHeader(month: group.month, count: isComplete ? group.items.count : nil)
                         }
+                    }
+                    if model.activities.isEmpty, model.hasMore, !model.searchText.isEmpty {
+                        // A search only covers what's loaded; offer to look further back.
+                        Button("Search Older Activities") { Task { await model.loadMore() } }
                     }
                 } else {
                     PlaceholderRows()
@@ -44,16 +55,19 @@ struct ActivitiesView: View {
             .listStyle(.plain)
             .overlay { emptyState }
             .navigationTitle("Activities")
-            .navigationDestination(for: WorkoutSummary.self) { workout in
-                WorkoutDetailView(workout: workout)
+            .searchable(text: $model.searchText, prompt: "Name, type or app")
+            .navigationDestination(for: Activity.self) { activity in
+                ActivityDetailView(activity: activity)
             }
-            .refreshable { await model.reload() }
+            .refreshable { await model.refreshAll() }
             .task { await model.start() }
             #if DEBUG
             // `-OpenFirstRide YES` opens the newest outdoor ride, for screenshots without tapping.
-            .onChange(of: model.workouts.isEmpty) {
-                if UserDefaults.standard.bool(forKey: "OpenFirstRide"), path.isEmpty,
-                   let ride = model.workouts.first(where: { $0.kind == .cycling && !$0.isIndoor }) {
+            // With Garmin connected it waits for Garmin's Refresh and opens a ride shown from Garmin.
+            .onChange(of: model.activities.map(\.id)) {
+                guard UserDefaults.standard.bool(forKey: "OpenFirstRide"), path.isEmpty else { return }
+                let rides = model.activities.filter { $0.summary.kind == .cycling && !$0.summary.isIndoor }
+                if let ride = model.showsGarmin ? rides.first(where: { $0.primary.service == .garmin }) : rides.first {
                     path = [ride]
                 }
             }
@@ -62,18 +76,20 @@ struct ActivitiesView: View {
     }
 
     @ViewBuilder private var emptyState: some View {
-        if let message = model.errorMessage, model.workouts.isEmpty {
+        if let message = model.errorMessage, model.activities.isEmpty {
             ContentUnavailableView("Couldn't Load Workouts", systemImage: "exclamationmark.triangle", description: Text(message))
-        } else if model.hasLoaded && model.workouts.isEmpty && !model.isLoading {
-            if model.filter.isActive {
+        } else if model.hasLoaded && model.activities.isEmpty && !model.isLoading && !(model.hasMore && !model.searchText.isEmpty) {
+            if !model.searchText.isEmpty {
+                ContentUnavailableView.search(text: model.searchText)
+            } else if model.filter.isActive {
                 ContentUnavailableView {
-                    Label("No Matching Workouts", systemImage: "line.3.horizontal.decrease.circle")
+                    Label("No Matching Activities", systemImage: "line.3.horizontal.decrease.circle")
                 } actions: {
                     Button("Clear Filters") { model.filter = .all }
                 }
             } else {
                 ContentUnavailableView(
-                    "No Workouts",
+                    "No Activities",
                     systemImage: "heart.text.square",
                     description: Text("Workouts in Apple Health appear here. If you have workouts, check that HealthSync can read them in Settings › Health › Data Access & Devices.")
                 )
@@ -93,7 +109,7 @@ private struct MonthHeader: View {
                 .foregroundStyle(.primary)
             Spacer()
             if let count {
-                Text("\(count) \(count == 1 ? "workout" : "workouts")")
+                Text("\(count) \(count == 1 ? "activity" : "activities")")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
@@ -103,19 +119,12 @@ private struct MonthHeader: View {
 
 /// Grey stand-in rows shown until the first page of workouts arrives.
 private struct PlaceholderRows: View {
-    private static let sample = WorkoutSummary(
-        id: UUID(), kind: .cycling, typeName: "Outdoor Cycling",
-        start: .now, end: .now.addingTimeInterval(5_400),
-        source: SourceApp(bundleIdentifier: "placeholder", name: "Garmin Connect"),
-        distanceMeters: 42_000
-    )
-
     var body: some View {
         ForEach(0..<8, id: \.self) { _ in
             HStack(spacing: 12) {
                 RoundedRectangle(cornerRadius: 12).fill(.fill.tertiary).frame(width: 60, height: 60)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(Self.sample.typeName).font(.subheadline.weight(.semibold))
+                    Text("Outdoor Cycling").font(.subheadline.weight(.semibold))
                     Text("42.00 km").font(.title2.weight(.semibold)).fontDesign(.rounded)
                     Text("1:30:00 · 8:00 AM · Garmin Connect").font(.caption)
                 }

@@ -19,10 +19,10 @@ import Testing
         let workouts = [workout(2026, 12, 20), workout(2026, 12, 1), workout(2026, 11, 30), workout(2025, 12, 31)]
         let groups = workouts.groupedByMonth(calendar: calendar)
 
-        #expect(groups.map(\.workouts.count) == [2, 1, 1])
+        #expect(groups.map(\.items.count) == [2, 1, 1])
         #expect(groups.map { calendar.component(.month, from: $0.month) } == [12, 11, 12])
         #expect(groups.map { calendar.component(.year, from: $0.month) } == [2026, 2026, 2025])
-        #expect(groups.flatMap(\.workouts) == workouts)
+        #expect(groups.flatMap(\.items) == workouts)
     }
 
     @Test func emptyInputGivesNoGroups() {

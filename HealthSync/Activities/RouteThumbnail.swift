@@ -13,12 +13,15 @@ struct RouteThumbnail: View {
     @State private var image: UIImage?
     @State private var hasNoRoute = false
 
+    /// Garmin Activities have no route until their FIT file is downloaded, which the list never does.
+    private var canLoadRoute: Bool { !workout.isIndoor && workout.source != .garmin }
+
     var body: some View {
         ZStack {
             Rectangle().fill(workout.kind.color.opacity(0.15))
             if let image {
                 Image(uiImage: image).resizable().scaledToFill()
-            } else if hasNoRoute || workout.isIndoor {
+            } else if hasNoRoute || !canLoadRoute {
                 Image(systemName: workout.kind.symbolName)
                     .font(.title2)
                     .foregroundStyle(workout.kind.color)
@@ -26,7 +29,7 @@ struct RouteThumbnail: View {
         }
         .frame(width: size, height: size)
         .task(id: "\(workout.id)-\(colorScheme)") {
-            guard !workout.isIndoor else { return }
+            guard canLoadRoute else { return }
             let key = RouteThumbnailCache.Key(
                 workoutID: workout.id, kind: workout.kind, dark: colorScheme == .dark, scale: displayScale, size: size
             )

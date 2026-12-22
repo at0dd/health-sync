@@ -4,12 +4,27 @@ import HealthStore
 import MapKit
 import SwiftUI
 
-struct WorkoutDetailView: View {
-    let workout: WorkoutSummary
+/// An Activity's summary, route and charts. When the Activity has several records (a Duplicate Group,
+/// or a Workout plus its Garmin Activity), a menu switches between them; the best record is shown first.
+/// A Garmin Activity's FIT file is downloaded when it's shown and kept in memory only.
+struct ActivityDetailView: View {
+    let activity: Activity
     @Environment(ActivitiesModel.self) private var model
+    @State private var selectedRecordID: ActivityRecord.ID?
     @State private var content: DetailContent?
+    @State private var loadError: String?
+    @State private var attempt = 0
     /// Shared across charts so dragging on one shows the same moment on all of them and on the map.
     @State private var selectedDate: Date?
+
+    /// The Activity as it is now: a record may have joined its group since the screen opened,
+    /// e.g. when Garmin's Refresh finishes.
+    private var current: Activity { model.latest(activity) }
+
+    private var record: ActivityRecord {
+        current.records.first { $0.id == selectedRecordID } ?? current.primary
+    }
+    private var workout: WorkoutSummary { record.summary }
 
     var body: some View {
         ScrollView {
@@ -30,27 +45,83 @@ struct WorkoutDetailView: View {
                     ForEach(content.charts) { chart in
                         MeasurementChart(chart: chart, start: workout.start, units: model.units, selectedDate: $selectedDate)
                     }
+                } else if let loadError {
+                    ContentUnavailableView {
+                        Label("Couldn't Load Measurements", systemImage: "exclamationmark.triangle")
+                    } description: {
+                        Text(loadError)
+                    } actions: {
+                        Button("Try Again") { attempt += 1 }
+                    }
                 } else {
-                    ProgressView().frame(maxWidth: .infinity)
+                    VStack(spacing: 8) {
+                        ProgressView()
+                        if record.service == .garmin {
+                            Text("Downloading from Garmin…").font(.footnote).foregroundStyle(.secondary)
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
                 }
             }
             .padding()
         }
-        .navigationTitle(workout.typeName)
+        .navigationTitle(current.name)
         .navigationBarTitleDisplayMode(.inline)
-        .task(id: workout.id) {
-            content = await DetailContent.load(workout.id, from: model.store)
+        .task(id: "\(record.id)-\(attempt)") {
+            content = nil
+            loadError = nil
+            selectedDate = nil
+            do {
+                content = try await load(record)
+            } catch is CancellationError {
+            } catch {
+                loadError = error.localizedDescription
+            }
+        }
+    }
+
+    private func load(_ record: ActivityRecord) async throws -> DetailContent {
+        switch record {
+        case .workout(let workout):
+            return await DetailContent.load(workout.id, from: model.store)
+        case .garmin(let garminActivity):
+            let recording = try await model.garminRecording(for: garminActivity.id)
+            return await DetailContent.make(series: recording.measurements, route: recording.route)
         }
     }
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(workout.start.formatted(.dateTime.weekday(.wide).day().month(.wide).year().hour().minute()))
+            Text(current.start.formatted(.dateTime.weekday(.wide).day().month(.wide).year().hour().minute()))
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
-            Label(workout.source.name, systemImage: "app.badge")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
+            if current.records.count > 1 {
+                Picker("Showing", selection: Binding(get: { record.id }, set: { selectedRecordID = $0 })) {
+                    ForEach(current.records) { record in
+                        Label(recordTitle(record), systemImage: record.service.symbolName).tag(record.id)
+                    }
+                }
+                .pickerStyle(.menu)
+                .labelsHidden()
+                .padding(.leading, -12)
+                if current.hasDuplicateWorkouts {
+                    Label("Apple Health has \(current.workouts.count) Workouts for this Activity.", systemImage: "square.on.square.fill")
+                        .font(.footnote)
+                        .foregroundStyle(.orange)
+                }
+            } else {
+                Label(recordTitle(record), systemImage: record.service.symbolName)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    /// "Garmin · Road Cycling" or "Apple Health · Garmin Connect".
+    private func recordTitle(_ record: ActivityRecord) -> String {
+        switch record {
+        case .workout(let workout): "\(Service.appleHealth.displayName) · \(workout.source.name)"
+        case .garmin(let garminActivity): "\(Service.garmin.displayName) · \(garminActivity.typeName)"
         }
     }
 }
@@ -71,8 +142,12 @@ nonisolated private struct DetailContent: Sendable {
     static func load(_ workoutID: UUID, from store: any WorkoutStore) async -> DetailContent {
         async let measurements = store.measurements(for: workoutID)
         async let route = store.route(for: workoutID)
-        let loadedRoute = (try? await route) ?? []
-        var series = (try? await measurements) ?? []
+        return await make(series: (try? await measurements) ?? [], route: (try? await route) ?? [])
+    }
+
+    @concurrent
+    static func make(series: [MeasurementSeries], route loadedRoute: [RoutePoint]) async -> DetailContent {
+        var series = series
         if !series.contains(where: { $0.kind == .altitude }), let altitude = MeasurementSeries.altitude(from: loadedRoute) {
             series.append(altitude)
         }
@@ -221,8 +296,9 @@ private struct MeasurementChart: View {
 }
 
 #Preview {
+    let workout = SampleWorkouts.generate(count: 40, endingAt: .now).workouts.first { $0.kind == .cycling && !$0.isIndoor }!
     NavigationStack {
-        WorkoutDetailView(workout: SampleWorkouts.generate(count: 40, endingAt: .now).workouts.first { $0.kind == .cycling && !$0.isIndoor }!)
+        ActivityDetailView(activity: Activity(records: [.workout(workout)]))
     }
     .environment(ActivitiesModel.preview)
 }

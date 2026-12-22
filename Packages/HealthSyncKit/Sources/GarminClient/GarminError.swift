@@ -10,6 +10,8 @@ public enum GarminError: Error, Sendable, Equatable {
     case http(status: Int)
     /// The token Garmin returned couldn't be read.
     case invalidToken
+    /// A download had no FIT file in it.
+    case noFITFile
 }
 
 extension GarminError: LocalizedError {
@@ -19,6 +21,7 @@ extension GarminError: LocalizedError {
         case .rateLimited: "Garmin is limiting requests. Try again in a few minutes."
         case .http(let status): "Garmin returned an error (HTTP \(status))."
         case .invalidToken: "Garmin returned a response HealthSync couldn't read."
+        case .noFITFile: "Garmin's download didn't contain a FIT file."
         }
     }
 }
