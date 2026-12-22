@@ -86,6 +86,12 @@ struct SampleGarminService: GarminActivityService {
         guard let (recording, isIndoor, kind) = recordings[activityID] else { throw GarminError.http(status: 404) }
         // Long enough to see the loading state, short enough not to annoy.
         try await Task.sleep(for: .milliseconds(600))
+        #if DEBUG
+        // Shows a failed ride in the Transfers history.
+        if UserDefaults.standard.bool(forKey: "SampleFailImport"), activityID == activities.first(where: \.isImportable)?.id {
+            return Data("not a FIT file".utf8)
+        }
+        #endif
         return try recording.fitData(sport: kind, isIndoor: isIndoor)
     }
 }

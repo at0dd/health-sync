@@ -12,6 +12,7 @@
 		99B2F9F7962B64C482C93F71 /* Core in Frameworks */ = {isa = PBXBuildFile; productRef = 99CD29EB2F69B6A76599E4E3 /* Core */; };
 		A1C3E5F70000000000000001 /* GarminClient in Frameworks */ = {isa = PBXBuildFile; productRef = A1C3E5F70000000000000002 /* GarminClient */; };
 		A1C3E5F70000000000000003 /* FITCodec in Frameworks */ = {isa = PBXBuildFile; productRef = A1C3E5F70000000000000004 /* FITCodec */; };
+		A1C3E5F70000000000000005 /* SyncEngine in Frameworks */ = {isa = PBXBuildFile; productRef = A1C3E5F70000000000000006 /* SyncEngine */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -38,6 +39,7 @@
 				692FCBB2D361BA506A8D837B /* HealthStore in Frameworks */,
 				A1C3E5F70000000000000001 /* GarminClient in Frameworks */,
 				A1C3E5F70000000000000003 /* FITCodec in Frameworks */,
+				A1C3E5F70000000000000005 /* SyncEngine in Frameworks */,
 				7F9CA8C2EA18BD1D5B5D2C64 /* HealthKit.framework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -112,6 +114,7 @@
 				533055148374E80BC607C122 /* HealthStore */,
 				A1C3E5F70000000000000002 /* GarminClient */,
 				A1C3E5F70000000000000004 /* FITCodec */,
+				A1C3E5F70000000000000006 /* SyncEngine */,
 			);
 			productName = HealthSync;
 			productReference = 1D343810F4B4383E36DAE2F1 /* HealthSync.app */;
@@ -189,6 +192,7 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = HealthSync;
 				INFOPLIST_KEY_NSHealthShareUsageDescription = "HealthSync reads your workouts, heart rate, power, cadence, speed and routes from Apple Health to show them in one place.";
+				INFOPLIST_KEY_NSHealthUpdateUsageDescription = "HealthSync saves the rides you import from Garmin to Apple Health, with heart rate, power, cadence, speed and route.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait;
@@ -284,6 +288,7 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = HealthSync;
 				INFOPLIST_KEY_NSHealthShareUsageDescription = "HealthSync reads your workouts, heart rate, power, cadence, speed and routes from Apple Health to show them in one place.";
+				INFOPLIST_KEY_NSHealthUpdateUsageDescription = "HealthSync saves the rides you import from Garmin to Apple Health, with heart rate, power, cadence, speed and route.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait;
@@ -404,6 +409,10 @@
 		A1C3E5F70000000000000004 /* FITCodec */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = FITCodec;
+		};
+		A1C3E5F70000000000000006 /* SyncEngine */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = SyncEngine;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

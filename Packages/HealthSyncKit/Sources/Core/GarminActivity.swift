@@ -47,6 +47,8 @@ public struct GarminActivity: Codable, Sendable, Hashable, Identifiable {
     }
 
     public var end: Date { start.addingTimeInterval(duration) }
+    /// The sync identifier of this Activity's Workout once imported: "garmin:<activity ID>".
+    public var syncIdentifier: String { "garmin:\(id)" }
     public var kind: ActivityKind { ActivityKind(garminTypeKey: typeKey) }
     public var isIndoor: Bool {
         ["indoor", "virtual", "treadmill", "lap_swimming", "strength", "elliptical", "stair"].contains { typeKey.contains($0) }
@@ -71,7 +73,7 @@ public struct GarminActivity: Codable, Sendable, Hashable, Identifiable {
             distanceMeters: distanceMeters, activeEnergyKilocalories: activeEnergyKilocalories,
             averageHeartRate: averageHeartRate, maximumHeartRate: maximumHeartRate,
             averagePowerWatts: averagePowerWatts, maximumPowerWatts: maximumPowerWatts,
-            averageCadence: averageCadence
+            averageCadence: averageCadence, syncIdentifier: syncIdentifier
         )
     }
 }

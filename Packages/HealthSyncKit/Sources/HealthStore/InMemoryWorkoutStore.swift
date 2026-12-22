@@ -8,6 +8,10 @@ public actor InMemoryWorkoutStore: WorkoutStore {
     private var routesByID: [UUID: [RoutePoint]]
     private let preferences: UnitPreferences
     private var continuations: [UUID: AsyncStream<Void>.Continuation] = [:]
+    /// Whether saving is allowed; tests turn it off to check what happens when the user says no.
+    public var allowsWriting = true
+    /// Makes the next saves fail with this error, for tests.
+    public var nextSaveErrors: [WorkoutWriteError] = []
 
     public init(
         workouts: [WorkoutSummary] = [],
@@ -73,6 +77,9 @@ public actor InMemoryWorkoutStore: WorkoutStore {
         continuations.values.forEach { $0.yield() }
     }
 
+    public func setAllowsWriting(_ allowed: Bool) { allowsWriting = allowed }
+    public func failNextSaves(with errors: [WorkoutWriteError]) { nextSaveErrors = errors }
+
     public func delete(_ workoutID: UUID) {
         workoutsByID[workoutID] = nil
         measurementsByID[workoutID] = nil
@@ -86,5 +93,29 @@ public actor InMemoryWorkoutStore: WorkoutStore {
 
     private func unregister(_ id: UUID) {
         continuations[id] = nil
+    }
+}
+
+extension InMemoryWorkoutStore: WorkoutWriter {
+    public func requestWriteAuthorization() async throws {}
+
+    public func canWriteWorkouts() async -> Bool { allowsWriting }
+
+    public func save(_ workout: NewWorkout) async throws {
+        guard allowsWriting else { throw WorkoutWriteError.notAuthorized }
+        if !nextSaveErrors.isEmpty { throw nextSaveErrors.removeFirst() }
+        let existing = workoutsByID.values.first { $0.syncIdentifier == workout.syncIdentifier }
+        if let existing { delete(existing.id) }
+        func series(_ kind: MeasurementKind) -> MeasurementSeries? { workout.measurements.first { $0.kind == kind } }
+        let summary = WorkoutSummary(
+            id: UUID(), kind: workout.kind,
+            typeName: workout.isIndoor ? "Indoor \(workout.kind.displayName)" : workout.kind.displayName,
+            start: workout.start, end: workout.end, isIndoor: workout.isIndoor, source: .healthSync,
+            distanceMeters: workout.distanceMeters, activeEnergyKilocalories: workout.activeEnergyKilocalories,
+            averageHeartRate: series(.heartRate)?.average, maximumHeartRate: series(.heartRate)?.maximum,
+            averagePowerWatts: series(.power)?.average, maximumPowerWatts: series(.power)?.maximum,
+            averageCadence: series(.cadence)?.average, syncIdentifier: workout.syncIdentifier
+        )
+        save(summary, measurements: workout.measurements, route: workout.route)
     }
 }

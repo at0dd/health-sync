@@ -1,0 +1,41 @@
+import Foundation
+
+/// A Workout HealthSync is about to save to Apple Health.
+public struct NewWorkout: Sendable, Hashable {
+    public var kind: ActivityKind
+    public var isIndoor: Bool
+    public var start: Date
+    public var end: Date
+    public var distanceMeters: Double?
+    public var activeEnergyKilocalories: Double?
+    /// Heart rate, power, cadence and speed. Elevation goes in the route, as Apple Health keeps it there.
+    public var measurements: [MeasurementSeries]
+    public var route: [RoutePoint]
+    /// `HKMetadataKeySyncIdentifier`, e.g. "garmin:123". Saving again with a higher `syncVersion` replaces the Workout.
+    public var syncIdentifier: String
+    public var syncVersion: Int
+
+    public init(
+        kind: ActivityKind,
+        isIndoor: Bool,
+        start: Date,
+        end: Date,
+        distanceMeters: Double? = nil,
+        activeEnergyKilocalories: Double? = nil,
+        measurements: [MeasurementSeries],
+        route: [RoutePoint],
+        syncIdentifier: String,
+        syncVersion: Int = 1
+    ) {
+        self.kind = kind
+        self.isIndoor = isIndoor
+        self.start = start
+        self.end = end
+        self.distanceMeters = distanceMeters
+        self.activeEnergyKilocalories = activeEnergyKilocalories
+        self.measurements = measurements
+        self.route = route
+        self.syncIdentifier = syncIdentifier
+        self.syncVersion = syncVersion
+    }
+}

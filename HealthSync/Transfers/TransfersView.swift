@@ -1,30 +1,178 @@
 import SwiftUI
+import SyncEngine
 
-/// Imports, Uploads, Auto-Sync, duplicates to review and the Cleanup Checklist live here as M2–M4 arrive.
+/// Imports, their progress and history, plus warnings about the Garmin key and Garmin Connect's own sync.
+/// Uploads, Auto-Sync, duplicates to review and the Cleanup Checklist arrive in later milestones.
 struct TransfersView: View {
     @Environment(GarminConnection.self) private var garmin
+    @Environment(ImportModel.self) private var imports
+    @Environment(AppRouter.self) private var router
     @State private var showingKeySheet = false
+    @State private var showingImport = false
+    @State private var path: [UUID] = []
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             List {
                 if garmin.status().needsAttention {
                     Section {
                         GarminKeyWarning { showingKeySheet = true }
                     }
                 }
-            }
-            .overlay {
-                ContentUnavailableView(
-                    "Imports Are Coming",
-                    systemImage: "arrow.down.circle",
-                    description: Text("Importing from Garmin into Apple Health, Auto-Sync and duplicate review will live here.")
-                )
-                .allowsHitTesting(false)
+                if imports.garminConnectStillSyncing {
+                    Section {
+                        GarminConnectSyncWarning()
+                    }
+                }
+                Section {
+                    if garmin.hasKey {
+                        if imports.hasPending {
+                            ImportProgress()
+                        }
+                        Button("Import from Garmin", systemImage: "arrow.down.circle") { showingImport = true }
+                            .disabled(imports.hasPending || garmin.activityService() == nil)
+                    } else {
+                        Text("Connect Garmin to import your rides into Apple Health with power and cadence.")
+                            .foregroundStyle(.secondary)
+                        Button("Connect Garmin", systemImage: "link") { router.openGarminSettings() }
+                    }
+                } header: {
+                    Text("Garmin")
+                } footer: {
+                    if garmin.hasKey && !imports.hasPending {
+                        Text("Choose a date range, check what will be imported, then save it to Apple Health. Imports run while HealthSync is open and continue next time if interrupted.")
+                    }
+                }
+
+                let history = imports.state.history
+                if !history.isEmpty {
+                    Section {
+                        ForEach(history) { transfer in
+                            NavigationLink(value: transfer.id) {
+                                TransferRow(transfer: transfer)
+                            }
+                            .swipeActions {
+                                Button("Clear", systemImage: "xmark", role: .destructive) {
+                                    Task { await imports.remove(transfer) }
+                                }
+                            }
+                        }
+                    } header: {
+                        HStack {
+                            Text("History")
+                            Spacer()
+                            Button("Clear All") { Task { await imports.clearHistory() } }
+                                .font(.subheadline)
+                                .textCase(nil)
+                        }
+                    } footer: {
+                        Text("Clearing removes an import from this list. Its workouts stay in Apple Health. Imports without problems are cleared after 90 days.")
+                    }
+                }
             }
             .navigationTitle("Transfers")
+            .navigationDestination(for: UUID.self) { id in
+                TransferDetailView(transferID: id)
+            }
             .sheet(isPresented: $showingKeySheet) { GarminKeySheet() }
+            .sheet(isPresented: $showingImport) { GarminImportSheet() }
+            .task { await imports.checkGarminConnectSync() }
+            #if DEBUG
+            .onAppear { if UserDefaults.standard.bool(forKey: "ShowImportPreview") && imports.state.transfers.isEmpty { showingImport = true } }
+            .onChange(of: imports.state.history.first?.id) { _, id in
+                if UserDefaults.standard.bool(forKey: "OpenLatestTransfer"), let id { path = [id] }
+            }
+            #endif
         }
+    }
+}
+
+/// One finished Import in the history.
+private struct TransferRow: View {
+    let transfer: ImportQueue.Transfer
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: transfer.hasFailures ? "exclamationmark.circle.fill" : "checkmark.circle.fill")
+                .font(.title2)
+                .foregroundStyle(transfer.hasFailures ? .orange : .green)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Garmin → Apple Health")
+                    .font(.headline)
+                Text(summary)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                if transfer.hasFailures {
+                    Text("\(transfer.failed.count) couldn't be imported")
+                        .font(.subheadline)
+                        .foregroundStyle(.orange)
+                }
+            }
+        }
+        .padding(.vertical, 2)
+    }
+
+    private var summary: String {
+        let count = transfer.imported.count
+        return "\(count) \(count == 1 ? "ride" : "rides") imported · \(transfer.created.formatted(date: .abbreviated, time: .shortened))"
+    }
+}
+
+/// Progress of the running Import, or why it paused.
+private struct ImportProgress: View {
+    @Environment(ImportModel.self) private var imports
+    @Environment(GarminConnection.self) private var garmin
+    @State private var confirmingCancel = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Importing \(imports.finishedCount) of \(imports.total)")
+                .font(.headline)
+            ProgressView(value: Double(imports.finishedCount), total: Double(max(imports.total, 1)))
+            if let pause = imports.pause {
+                Label(pause.message, systemImage: "pause.circle.fill")
+                    .font(.subheadline)
+                    .foregroundStyle(.orange)
+            } else if let current = imports.current {
+                Text("\(current.name.isEmpty ? current.typeName : current.name) · \(current.start.formatted(date: .abbreviated, time: .omitted))")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            } else if garmin.activityService() == nil {
+                Text("Paused until Garmin is connected again.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+            HStack {
+                if imports.pause != nil, imports.pause != .keyRejected {
+                    Button("Try Again") { imports.resume() }
+                        .buttonStyle(.glass)
+                }
+                Button("Stop Import", role: .destructive) { confirmingCancel = true }
+                    .buttonStyle(.glass)
+            }
+        }
+        .padding(.vertical, 4)
+        .buttonBorderShape(.capsule)
+        .confirmationDialog("Stop importing?", isPresented: $confirmingCancel, titleVisibility: .visible) {
+            Button("Stop Import", role: .destructive) { Task { await imports.cancel() } }
+        } message: {
+            Text("Activities already imported stay in Apple Health. The rest won't be imported.")
+        }
+    }
+}
+
+/// Shown when Garmin Connect saved a Workout to Apple Health after HealthSync started importing.
+struct GarminConnectSyncWarning: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label("Garmin Connect Is Still Saving Workouts", systemImage: "square.on.square.fill")
+                .font(.headline)
+                .foregroundStyle(.orange)
+            Text("HealthSync now saves your Garmin rides with power and cadence, so Garmin Connect's copies become duplicates. In the Garmin Connect app, open **More › Settings › Connected Apps › Apple Health** and turn off sharing of **activities**. Steps, sleep and other data can stay on.")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+        }
+        .padding(.vertical, 4)
     }
 }
 

@@ -5,9 +5,9 @@ import Foundation
 import HealthKit
 import Synchronization
 
-/// `WorkoutStore` backed by Apple Health. Read-only in M1.
+/// `WorkoutStore` backed by Apple Health. Saving lives in HealthKitWorkoutStore+Writing.swift.
 public final class HealthKitWorkoutStore: WorkoutStore {
-    private let store: HKHealthStore
+    let store: HKHealthStore
     /// Apple Health filters by `HKSource` objects, so the ones seen in `sourceApps()` are kept by bundle ID.
     private let knownSources = Mutex<[String: HKSource]>([:])
 
@@ -31,7 +31,7 @@ public final class HealthKitWorkoutStore: WorkoutStore {
         HKQuantityType(.distanceRowing),
     ]
 
-    private static var readTypes: Set<HKObjectType> {
+    static var readTypes: Set<HKObjectType> {
         var types: Set<HKObjectType> = [HKObjectType.workoutType(), HKSeriesType.workoutRoute(), HKQuantityType(.activeEnergyBurned)]
         measurementTypes.values.flatMap { $0 }.forEach { types.insert($0) }
         distanceTypes.forEach { types.insert($0) }
@@ -230,7 +230,8 @@ public final class HealthKitWorkoutStore: WorkoutStore {
             maximumHeartRate: statistics(.heartRate)?.maximumQuantity()?.doubleValue(for: bpm),
             averagePowerWatts: power?.averageQuantity()?.doubleValue(for: .watt()),
             maximumPowerWatts: power?.maximumQuantity()?.doubleValue(for: .watt()),
-            averageCadence: statistics(.cyclingCadence)?.averageQuantity()?.doubleValue(for: bpm)
+            averageCadence: statistics(.cyclingCadence)?.averageQuantity()?.doubleValue(for: bpm),
+            syncIdentifier: workout.metadata?[HKMetadataKeySyncIdentifier] as? String
         )
     }
 }
