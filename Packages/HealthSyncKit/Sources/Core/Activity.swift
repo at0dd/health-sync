@@ -32,10 +32,12 @@ public enum ActivityRecord: Sendable, Hashable, Identifiable {
 }
 
 /// Where a record lives.
-public enum Service: String, CaseIterable, Codable, Sendable, Hashable {
+public enum Service: String, CaseIterable, Codable, Sendable, Hashable, Identifiable {
     case appleHealth
     case garmin
     case strava
+
+    public var id: String { rawValue }
 
     public var displayName: String {
         switch self {

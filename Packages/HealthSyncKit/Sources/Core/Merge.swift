@@ -35,13 +35,14 @@ public enum MergePart: String, CaseIterable, Codable, Sendable, Hashable {
 }
 
 /// The user's order of preference for which record supplies each part of a Merge.
-/// Each entry is `MergePriority.garmin` or a Source App's bundle identifier; Source Apps not listed
-/// come after every listed one, in the order `Activity` prefers them.
+/// Each entry is `MergePriority.garmin`, `MergePriority.strava` or a Source App's bundle identifier;
+/// Source Apps not listed come after every listed one, in the order `Activity` prefers them, and
+/// Strava, unless the user moved it, comes last of all.
 public struct MergePriority: Codable, Sendable, Hashable {
     public var order: [String]
 
     public static let garmin = "garmin"
-    /// Strava's streams. Merges don't use Strava yet (M3 PR 3); unlisted, it ranks after every listed entry.
+    /// Strava's streams: rebuilt per-second data rather than an original file, so last unless the user moves it.
     public static let strava = "strava"
     /// Garmin's FIT file first: it's the richest record (docs/design.md › Duplicates and merging).
     public static let `default` = MergePriority(order: [garmin])
@@ -50,17 +51,21 @@ public struct MergePriority: Codable, Sendable, Hashable {
         self.order = order
     }
 
-    /// HealthSync's own imports come from Garmin, so they rank as Garmin.
+    /// HealthSync's own imports rank as the Service they came from: Strava for "strava:<id>", otherwise Garmin.
     public static func key(for record: ActivityRecord) -> String {
         switch record {
         case .garmin: garmin
         case .strava: strava
-        case .workout(let workout): workout.source == .healthSync ? garmin : workout.source.bundleIdentifier
+        case .workout(let workout) where workout.source == .healthSync:
+            workout.syncIdentifier?.hasPrefix("strava:") == true ? strava : garmin
+        case .workout(let workout): workout.source.bundleIdentifier
         }
     }
 
     public func rank(of record: ActivityRecord) -> Int {
-        order.firstIndex(of: Self.key(for: record)) ?? order.count
+        let key = Self.key(for: record)
+        if let index = order.firstIndex(of: key) { return index }
+        return key == Self.strava ? order.count + 1 : order.count
     }
 
     /// Best first; ties keep the order `Activity` prefers.
@@ -75,6 +80,8 @@ public struct MergePriority: Codable, Sendable, Hashable {
 /// An approved Merge of one Duplicate Group: its records and which record supplies each part.
 public struct MergeRequest: Codable, Sendable, Hashable, Identifiable {
     public var garmin: GarminActivity?
+    /// The group's Strava Activity, if any. Missing from Merges saved before Strava joined them.
+    public var strava: StravaActivity?
     /// Every Apple Health Workout in the group, including any HealthSync saved earlier.
     public var workouts: [WorkoutSummary]
     /// Record ids chosen per part. A part not listed, or whose record turns out to lack it,
@@ -82,29 +89,36 @@ public struct MergeRequest: Codable, Sendable, Hashable, Identifiable {
     public var choices: [MergePart: String]
     public var priority: MergePriority
 
-    public init(garmin: GarminActivity?, workouts: [WorkoutSummary], choices: [MergePart: String] = [:], priority: MergePriority = .default) {
+    public init(garmin: GarminActivity?, strava: StravaActivity? = nil, workouts: [WorkoutSummary],
+                choices: [MergePart: String] = [:], priority: MergePriority = .default) {
         self.garmin = garmin
+        self.strava = strava
         self.workouts = workouts
         self.choices = choices
         self.priority = priority
     }
 
     public init(activity: Activity, priority: MergePriority = .default) {
-        self.init(garmin: activity.garminActivities.first, workouts: activity.workouts, priority: priority)
+        self.init(garmin: activity.garminActivities.first, strava: activity.stravaActivities.first,
+                  workouts: activity.workouts, priority: priority)
     }
 
     public var records: [ActivityRecord] {
-        (garmin.map { [ActivityRecord.garmin($0)] } ?? []) + workouts.map(ActivityRecord.workout)
+        (garmin.map { [ActivityRecord.garmin($0)] } ?? []) + (strava.map { [ActivityRecord.strava($0)] } ?? [])
+            + workouts.map(ActivityRecord.workout)
     }
 
     public var id: String { "merge:" + (records.map(\.id).min() ?? "") }
 
     /// Records that can supply data. HealthSync's earlier import of the Garmin Activity holds the same
-    /// data as the FIT file, so it's only used when the Garmin Activity itself isn't part of the group.
+    /// data as the FIT file, so it's only used when the Garmin Activity itself isn't part of the group;
+    /// likewise its import of the Strava Activity when that's in the group.
     public var candidates: [ActivityRecord] {
         records.filter { record in
             guard case .workout(let workout) = record, workout.source == .healthSync else { return true }
-            return garmin == nil && !workout.isMerge
+            if workout.isMerge { return false }
+            if let strava, workout.syncIdentifier == strava.syncIdentifier { return false }
+            return garmin == nil
         }
     }
 

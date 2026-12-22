@@ -39,7 +39,7 @@ struct HealthSyncApp: App {
             strava: strava, stravaIndexURL: isSample ? nil : StravaSummaryIndex.defaultFileURL
         ))
         _imports = State(initialValue: ImportModel(
-            store: store, garmin: garmin,
+            store: store, garmin: garmin, strava: strava,
             staging: isSample ? Staging(directory: URL.temporaryDirectory.appending(path: "SampleStaging")) : .default,
             queueURL: isSample ? nil : ImportQueue.defaultFileURL,
             checklistURL: isSample ? nil : CleanupChecklist.defaultFileURL,
@@ -93,7 +93,7 @@ struct HealthSyncApp: App {
             try? connection.saveCredentials(StravaCredentials(clientID: "12345", clientSecret: String(repeating: "0", count: 40)))
         }
         if mode == "connected" {
-            Task { await connection.connectSample() }
+            connection.connectSample()
         }
         #endif
         return connection

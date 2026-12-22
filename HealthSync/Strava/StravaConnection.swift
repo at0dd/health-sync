@@ -80,7 +80,7 @@ final class StravaConnection {
     /// app, opens Strava's sign-in page and swaps the returned code for tokens here.
     func connect(using session: WebAuthenticationSession, openURL: OpenURLAction) async throws {
         guard let credentials else { return }
-        if isSample { return await connectSample() }
+        if isSample { return connectSample() }
         let state = UUID().uuidString
         signInError = nil
         pendingAppState = state
@@ -119,7 +119,7 @@ final class StravaConnection {
     }
 
     /// Pretends to sign in, for sample data mode.
-    func connectSample() async {
+    func connectSample() {
         try? saveToken(StravaToken(accessToken: "sample", refreshToken: "sample", expiresAt: .distantFuture,
                                    scopes: Set(StravaScope.requested.map(\.rawValue)),
                                    athlete: StravaAthlete(id: 1, firstname: "Sample", lastname: "Rider")))

@@ -8,11 +8,29 @@ public protocol WorkoutWriter: Sendable {
     func requestWriteAuthorization() async throws
     /// Whether the user has allowed HealthSync to save Workouts. Unlike read access, Apple Health reveals this.
     func canWriteWorkouts() async -> Bool
+    /// What the user has allowed HealthSync to save, for Settings › Apple Health.
+    func writeAccess() async -> WriteAccess
     /// Saves a Workout with its Measurements and route. Saving the same sync identifier with a
     /// higher version replaces HealthSync's earlier Workout.
     func save(_ workout: NewWorkout) async throws
     /// Deletes Workouts HealthSync saved, with their samples and routes. Other apps' are left alone.
     func deleteOwnWorkouts(_ ids: [UUID]) async throws
+}
+
+/// What HealthSync may save to Apple Health. Read access can't be checked: Apple Health hides it.
+public struct WriteAccess: Sendable, Hashable {
+    public var workouts: Bool
+    /// Heart rate, power, cadence and speed: all of them.
+    public var measurements: Bool
+    public var routes: Bool
+
+    public init(workouts: Bool, measurements: Bool, routes: Bool) {
+        self.workouts = workouts
+        self.measurements = measurements
+        self.routes = routes
+    }
+
+    public static let none = WriteAccess(workouts: false, measurements: false, routes: false)
 }
 
 public enum WorkoutWriteError: Error, Sendable, Equatable, LocalizedError {

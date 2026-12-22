@@ -53,6 +53,8 @@ public struct StravaActivity: Codable, Sendable, Hashable, Identifiable, Indexed
     public var syncIdentifier: String { "strava:\(id)" }
     public var kind: ActivityKind { ActivityKind(stravaSportType: sportType) }
     public var isIndoor: Bool { isTrainer || sportType.hasPrefix("Virtual") }
+    /// Only cycling can be imported for now (docs/design.md › Activity types).
+    public var isImportable: Bool { kind == .cycling }
 
     /// "VirtualRide" → "Virtual Ride", "MountainBikeRide" → "Mountain Bike Ride".
     public var typeName: String {

@@ -3,8 +3,30 @@ import FITCodec
 import Foundation
 import GarminClient
 import HealthStore
+import StravaClient
 import SyncEngine
 import Testing
+
+/// Serves generated Strava streams, and can say access was revoked.
+final class FakeStrava: StravaActivityService, @unchecked Sendable {
+    private let lock = NSLock()
+    var recordings: [Int64: StravaRecording] = [:]
+    var revoked = false
+    private(set) var downloads = 0
+
+    func activities(after: Date, before: Date, page: Int, perPage: Int) async throws -> [StravaActivity] { [] }
+
+    func recording(of activity: StravaActivity) async throws -> StravaRecording {
+        try lock.withLock {
+            downloads += 1
+            if revoked { throw StravaError.accessRevoked }
+            guard let recording = recordings[activity.id] else { throw StravaError.http(status: 404) }
+            return recording
+        }
+    }
+
+    var downloadCount: Int { lock.withLock { downloads } }
+}
 
 /// Serves generated FIT files and can be told to fail.
 final class FakeGarmin: GarminActivityService, @unchecked Sendable {
@@ -278,5 +300,65 @@ final class FakeGarmin: GarminActivityService, @unchecked Sendable {
         await checklist.add([gone])
         // Without read access Apple Health returns only HealthSync's own Workouts.
         #expect(await checklist.reconcile(with: InMemoryWorkoutStore()).map(\.id) == [gone.id])
+    }
+
+    func stravaRide(_ id: Int64) -> (StravaActivity, StravaRecording) {
+        let activity = StravaActivity(id: id, name: "Strava \(id)", sportType: "Ride", start: start + Double(id) * 86_400,
+                                      duration: 600, distanceMeters: 5_000, averagePowerWatts: 190)
+        let times = stride(from: 0.0, to: 600, by: 1).map { activity.start.addingTimeInterval($0) }
+        let recording = StravaRecording(
+            measurements: [MeasurementSeries(kind: .power, samples: times.map { MeasurementSample(date: $0, value: 190) }),
+                           MeasurementSeries(kind: .altitude, samples: times.map { MeasurementSample(date: $0, value: 300) })],
+            route: times.enumerated().map { RoutePoint(date: $1, latitude: 46 + Double($0) * 1e-5, longitude: 7, altitudeMeters: 300) },
+            activeEnergyKilocalories: 160
+        )
+        return (activity, recording)
+    }
+
+    @Test func importsFromStravaAndPausesWhenAccessIsRevoked() async throws {
+        let strava = FakeStrava()
+        let (first, firstRecording) = stravaRide(1)
+        let (second, secondRecording) = stravaRide(2)
+        strava.recordings = [1: firstRecording, 2: secondRecording]
+        strava.revoked = true
+        let store = InMemoryWorkoutStore()
+        let queue = ImportQueue(service: FakeGarmin(), strava: strava, writer: store, staging: staging, fileURL: nil)
+
+        await queue.enqueue([.importStrava(first), .importStrava(second)])
+        #expect(await queue.state.queuedStravaIDs == [1, 2])
+        #expect(await queue.run() == .paused(.stravaRevoked))
+        #expect(await queue.state.pending.count == 2)
+
+        strava.revoked = false
+        #expect(await queue.run() == .finished)
+        let saved = try #require(await store.workoutsByID.values.first { $0.syncIdentifier == "strava:1" })
+        #expect(saved.source == .healthSync && saved.averagePowerWatts == 190 && saved.activeEnergyKilocalories == 160)
+        #expect(try await store.route(for: saved.id).count == 600)
+        #expect(!(try await store.measurements(for: saved.id)).contains { $0.kind == .altitude })
+        #expect(staging.stravaStreams(1) == nil && staging.stravaStreams(2) == nil)
+        #expect(await queue.state.history.first?.imported.first?.service == .strava)
+    }
+
+    @Test func mergeCanTakePartsFromStrava() async throws {
+        let strava = FakeStrava()
+        let (activity, recording) = stravaRide(1)
+        strava.recordings = [1: recording]
+        let watch = SourceApp(bundleIdentifier: "com.apple.health.watch", name: "Apple Watch")
+        let watchCopy = WorkoutSummary(id: UUID(), kind: .cycling, typeName: "Cycling", start: activity.start, end: activity.end,
+                                       source: watch, averageHeartRate: 141)
+        let store = InMemoryWorkoutStore(workouts: [watchCopy], measurements: [
+            watchCopy.id: [MeasurementSeries(kind: .heartRate, samples: [MeasurementSample(date: activity.start + 5, value: 141)])],
+        ])
+        let queue = ImportQueue(service: FakeGarmin(), strava: strava, writer: store, staging: staging, fileURL: nil)
+        await queue.enqueue([.merge(MergeRequest(garmin: nil, strava: activity, workouts: [watchCopy]).prefilled())])
+        #expect(await queue.run() == .finished)
+
+        let merged = try #require(await store.workoutsByID.values.first { $0.isMerge })
+        // Heart rate from Apple Watch (Strava ranks last); power and the route only Strava has.
+        let measurements = try await store.measurements(for: merged.id)
+        #expect(measurements.first { $0.kind == .heartRate }?.samples.first?.value == 141)
+        #expect(measurements.first { $0.kind == .power }?.samples.first?.value == 190)
+        #expect(try await store.route(for: merged.id).count == 600)
+        #expect(staging.stravaStreams(1) == nil)
     }
 }

@@ -24,6 +24,8 @@ extension ImportModel {
         ImportModel(
             store: InMemoryWorkoutStore(sample: .generate(count: 40, endingAt: .now)),
             garmin: GarminConnection(secretStore: InMemorySecretStore(), defaults: UserDefaults(suiteName: "Preview")!),
+            strava: StravaConnection(credentialStore: InMemorySecretStore(), tokenStore: InMemorySecretStore(),
+                                     defaults: UserDefaults(suiteName: "Preview")!, isSample: true),
             staging: Staging(directory: URL.temporaryDirectory.appending(path: "PreviewStaging")),
             queueURL: nil, checklistURL: nil, defaults: UserDefaults(suiteName: "Preview")!
         )

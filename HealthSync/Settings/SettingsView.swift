@@ -4,6 +4,7 @@ struct SettingsView: View {
     @Environment(AppRouter.self) private var router
     @Environment(GarminConnection.self) private var garmin
     @Environment(StravaConnection.self) private var strava
+    @Environment(ImportModel.self) private var imports
     @State private var path: [Destination] = []
 
     enum Destination: Hashable { case appleHealth, garmin, strava, mergePriority }
@@ -13,7 +14,7 @@ struct SettingsView: View {
             Form {
                 Section("Connections") {
                     NavigationLink(value: Destination.appleHealth) {
-                        LabeledContent("Apple Health", value: "Read")
+                        LabeledContent("Apple Health", value: imports.writeAccess.workouts ? "Read & Write" : "Read")
                     }
                     NavigationLink(value: Destination.garmin) {
                         LabeledContent("Garmin Connect", value: garminSummary)
