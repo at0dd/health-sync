@@ -6,7 +6,7 @@ import HealthKit
 
 extension HealthKitWorkoutStore: WorkoutWriter {
     /// Everything an imported cycling Workout contains.
-    /// Marks Workouts HealthSync saved by merging a Duplicate Group.
+    /// Marks Workouts HealthSync saved by merging a Duplicate Group. Imports leave it out.
     static let mergeMetadataKey = "HealthSyncMerge"
 
     static let writeTypes: Set<HKSampleType> = [
@@ -60,12 +60,14 @@ extension HealthKitWorkoutStore: WorkoutWriter {
         try await builder.beginCollection(at: workout.start)
         let samples = Self.samples(for: workout)
         if !samples.isEmpty { try await builder.addSamples(samples) }
-        try await builder.addMetadata([
+        var metadata: [String: Any] = [
             HKMetadataKeySyncIdentifier: workout.syncIdentifier,
             HKMetadataKeySyncVersion: workout.syncVersion,
             HKMetadataKeyIndoorWorkout: workout.isIndoor,
-            Self.mergeMetadataKey: workout.isMerge,
-        ])
+        ]
+        // Only on merged Workouts: imports, the usual case, don't carry it. A missing key reads as false.
+        if workout.isMerge { metadata[Self.mergeMetadataKey] = true }
+        try await builder.addMetadata(metadata)
         try await builder.endCollection(at: workout.end)
         guard let saved = try await builder.finishWorkout() else {
             throw WorkoutWriteError.failed("Apple Health didn't save the workout.")
