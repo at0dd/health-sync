@@ -105,6 +105,10 @@ extension InMemoryWorkoutStore: WorkoutWriter {
 
     public func canWriteWorkouts() async -> Bool { allowsWriting }
 
+    public func writeAccess() async -> WriteAccess {
+        WriteAccess(workouts: allowsWriting, measurements: allowsWriting, routes: allowsWriting)
+    }
+
     public func save(_ workout: NewWorkout) async throws {
         guard allowsWriting else { throw WorkoutWriteError.notAuthorized }
         if !nextSaveErrors.isEmpty { throw nextSaveErrors.removeFirst() }

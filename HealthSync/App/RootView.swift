@@ -29,6 +29,7 @@ struct RootView: View {
             // Starts Garmin at launch, and reconnects when the key is added, replaced, rejected or removed.
             // Asks again for any read access iOS considers undecided, e.g. after access changed. Shows nothing otherwise.
             .task { await model.requestAuthorization() }
+            .task { await imports.refreshWriteAccess() }
             .task(id: garmin.keyGeneration) {
                 async let list: Void = model.garminConnectionChanged()
                 async let importing: Void = imports.servicesChanged()
@@ -47,6 +48,7 @@ struct RootView: View {
             .onChange(of: scenePhase) {
                 if scenePhase == .active {
                     imports.resume()
+                    Task { await imports.refreshWriteAccess() }
                     Task { await imports.reconcileCleanup() }
                 }
             }

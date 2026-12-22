@@ -33,6 +33,16 @@ extension HealthKitWorkoutStore: WorkoutWriter {
         store.authorizationStatus(for: .workoutType()) == .sharingAuthorized
     }
 
+    public func writeAccess() async -> WriteAccess {
+        func allowed(_ type: HKObjectType) -> Bool { store.authorizationStatus(for: type) == .sharingAuthorized }
+        let measurements: [HKQuantityTypeIdentifier] = [.heartRate, .cyclingPower, .cyclingCadence, .cyclingSpeed]
+        return WriteAccess(
+            workouts: allowed(.workoutType()),
+            measurements: measurements.allSatisfy { allowed(HKQuantityType($0)) },
+            routes: allowed(HKSeriesType.workoutRoute())
+        )
+    }
+
     public func save(_ workout: NewWorkout) async throws {
         do {
             try await write(workout)

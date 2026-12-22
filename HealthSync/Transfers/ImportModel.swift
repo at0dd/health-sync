@@ -20,6 +20,8 @@ final class ImportModel {
     private(set) var garminConnectStillSyncing = false
     /// Other apps' Workouts replaced by a Merge, for the user to delete in the Health app.
     private(set) var cleanup: [CleanupChecklist.Item] = []
+    /// What HealthSync may save to Apple Health, for Settings.
+    private(set) var writeAccess = WriteAccess.none
 
     typealias Store = any WorkoutStore & WorkoutWriter
     private let store: Store
@@ -212,9 +214,15 @@ final class ImportModel {
         try await enqueue(activities.map(ImportQueue.Item.Action.importStrava))
     }
 
+    /// Checks again what HealthSync may save, e.g. after the user changed it in iOS Settings.
+    func refreshWriteAccess() async {
+        writeAccess = await store.writeAccess()
+    }
+
     private func enqueue(_ actions: [ImportQueue.Item.Action]) async throws {
         guard let queue else { return }
         try await store.requestWriteAuthorization()
+        await refreshWriteAccess()
         guard await store.canWriteWorkouts() else { throw WorkoutWriteError.notAuthorized }
         await queue.enqueue(actions)
         state = await queue.state
