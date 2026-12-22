@@ -13,27 +13,49 @@ struct StravaSettingsView: View {
     @State private var errorMessage: String?
     @State private var confirmingDisconnect = false
     @State private var confirmingRemove = false
+    @FocusState private var focusedField: Field?
+
+    private enum Field { case clientID, clientSecret }
 
     /// Strava's brand orange, for the connect button.
     static let stravaOrange = Color(red: 252 / 255, green: 76 / 255, blue: 2 / 255)
 
     var body: some View {
-        Form {
-            switch strava.status {
-            case .notConfigured:
-                apiAppSetup
-            case .notConnected, .revoked:
-                if strava.status == .revoked {
-                    Section {
-                        Label("Strava no longer allows HealthSync access. Connect again to continue.", systemImage: "exclamationmark.triangle.fill")
-                            .foregroundStyle(.red)
+        ScrollViewReader { proxy in
+            Form {
+                switch strava.status {
+                case .notConfigured:
+                    apiAppSetup
+                case .notConnected, .revoked:
+                    if strava.status == .revoked {
+                        Section {
+                            Label("Strava no longer allows HealthSync access. Connect again to continue.", systemImage: "exclamationmark.triangle.fill")
+                                .foregroundStyle(.red)
+                        }
                     }
+                    connectSection
+                    apiAppSummary
+                case .connected(let athlete, let missingScopes):
+                    connectedSection(athlete: athlete, missingScopes: missingScopes)
+                    apiAppSummary
                 }
-                connectSection
-                apiAppSummary
-            case .connected(let athlete, let missingScopes):
-                connectedSection(athlete: athlete, missingScopes: missingScopes)
-                apiAppSummary
+            }
+            .onChange(of: focusedField) { _, field in
+                guard field != nil else { return }
+                // Wait for the keyboard to finish appearing, then bring both fields and Save above it.
+                Task {
+                    try? await Task.sleep(for: .milliseconds(350))
+                    withAnimation { proxy.scrollTo(Self.saveButtonID, anchor: .center) }
+                }
+            }
+        }
+        .toolbar {
+            ToolbarItemGroup(placement: .keyboard) {
+                if focusedField == .clientID {
+                    Button("Next") { focusedField = .clientSecret }
+                }
+                Spacer()
+                Button("Done") { focusedField = nil }
             }
         }
         .navigationTitle("Strava")
@@ -66,6 +88,7 @@ struct StravaSettingsView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     TextField("Client ID", text: $clientID)
                         .keyboardType(.numberPad)
+                        .focused($focusedField, equals: .clientID)
                         .textContentType(.username)
                     if let problem = clientIDProblem {
                         fieldProblem(problem)
@@ -76,6 +99,9 @@ struct StravaSettingsView: View {
                         .textContentType(.password)
                         .autocorrectionDisabled()
                         .textInputAutocapitalization(.never)
+                        .focused($focusedField, equals: .clientSecret)
+                        .submitLabel(.done)
+                        .onSubmit { if enteredCredentials.looksValid { save() } }
                     if let problem = clientSecretProblem {
                         fieldProblem(problem)
                     }
@@ -90,11 +116,14 @@ struct StravaSettingsView: View {
                 }
                 .buttonStyle(.glassProminent)
                 .disabled(!enteredCredentials.looksValid)
+                .id(Self.saveButtonID)
                 .listRowBackground(Color.clear)
                 .listRowInsets(EdgeInsets())
             }
         }
     }
+
+    private static let saveButtonID = "save"
 
     private var enteredCredentials: StravaCredentials {
         StravaCredentials(clientID: clientID, clientSecret: clientSecret)
@@ -146,6 +175,7 @@ struct StravaSettingsView: View {
 
     private func save() {
         do {
+            focusedField = nil
             try strava.saveCredentials(StravaCredentials(clientID: clientID, clientSecret: clientSecret))
             clientSecret = ""
         } catch {
