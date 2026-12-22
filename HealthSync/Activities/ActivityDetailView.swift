@@ -22,6 +22,8 @@ struct ActivityDetailView: View {
     @State private var selectedDate: Date?
     @State private var showingMerge = false
     @State private var transferError: String?
+    /// The missing copy the user tapped, to confirm before saving or uploading.
+    @State private var confirming: Service?
 
     /// The Activity as it is now: a record may have joined its group since the screen opened,
     /// e.g. when Garmin's Refresh finishes.
@@ -37,9 +39,8 @@ struct ActivityDetailView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 header
-                if isComparing { sourceChips }
+                if isComparing || !missingCopies.isEmpty { sourceChips }
                 mergeStatus
-                transferStatus
                 if let route = routeContent {
                     RouteMap(
                         coordinates: route.mapCoordinates,
@@ -62,9 +63,6 @@ struct ActivityDetailView: View {
         }
         .navigationTitle(current.name)
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) { shareMenu }
-        }
         .task(id: "\(records.map(\.id))-\(attempt)") { await loadRecords() }
         .sheet(isPresented: $showingMerge) {
             NavigationStack {
@@ -135,7 +133,7 @@ struct ActivityDetailView: View {
     private var sourceChips: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                ForEach(records) { record in
+                ForEach(isComparing ? records : []) { record in
                     let isShown = !hidden.contains(record.id)
                     Button {
                         var next = hidden
@@ -157,9 +155,22 @@ struct ActivityDetailView: View {
                     .buttonStyle(.glass)
                     .accessibilityValue(isShown ? "Shown" : "Hidden")
                 }
+                ForEach(missingCopies, id: \.service) { missing in
+                    MissingCopyChip(service: missing.service, isQueued: imports.isQueued(missing.actions)) {
+                        confirming = missing.service
+                    }
+                }
             }
         }
         .scrollClipDisabled()
+        .confirmationDialog(confirmTitle, isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } }),
+                            titleVisibility: .visible, presenting: confirming) { service in
+            Button(service == .strava ? "Upload" : "Save") {
+                if let actions = missingCopies.first(where: { $0.service == service })?.actions { start(actions) }
+            }
+        } message: { service in
+            Text(confirmMessage(service))
+        }
     }
 
     @ViewBuilder private var mergeStatus: some View {
@@ -204,44 +215,22 @@ struct ActivityDetailView: View {
     /// Uploading a ride that's only on Garmin saves it to Apple Health first.
     private var uploadSavesFirst: Bool { uploadActions.count > 1 }
 
-    /// Share › Save to Apple Health and Upload to Strava, in the navigation bar.
-    @ViewBuilder private var shareMenu: some View {
-        let save = saveActions, upload = uploadActions
-        if !save.isEmpty || !upload.isEmpty {
-            Menu {
-                if !save.isEmpty {
-                    Button { start(save) } label: {
-                        Label("Save to Apple Health", systemImage: "heart")
-                        Text(current.garminActivities.isEmpty ? "Rebuilt from Strava's data" : "With Garmin's power, cadence and route")
-                    }
-                    .disabled(imports.isQueued(save) || imports.isQueued(upload))
-                }
-                if !upload.isEmpty {
-                    Button { start(upload) } label: {
-                        Label("Upload to Strava", systemImage: "arrow.up.circle")
-                        if uploadSavesFirst { Text("Saves it to Apple Health first") }
-                    }
-                    .disabled(imports.isQueued(upload))
-                }
-            } label: {
-                Label("Share", systemImage: "square.and.arrow.up")
-            }
-        }
+    /// Places without a copy that HealthSync can fill: Apple Health, then Strava.
+    private var missingCopies: [(service: Service, actions: [ImportQueue.Item.Action])] {
+        [(Service.appleHealth, saveActions), (.strava, uploadActions)].filter { !$0.1.isEmpty }
     }
 
-    /// Shown under the header while this Activity is being saved or uploaded.
-    @ViewBuilder private var transferStatus: some View {
-        let upload = ActivityTransfers.uploadToStrava(current)
-        let save = ActivityTransfers.saveToAppleHealth(current).map { [$0] } ?? []
-        if imports.isQueued(upload) {
-            Label(uploadSavesFirst ? "Saving to Apple Health and uploading to Strava…" : "Uploading to Strava…", systemImage: "arrow.up.circle")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-        } else if imports.isQueued(save) {
-            Label("Saving to Apple Health…", systemImage: "heart")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
+    private var confirmTitle: String {
+        confirming == .strava ? "Upload to Strava?" : "Save to Apple Health?"
+    }
+
+    private func confirmMessage(_ service: Service) -> String {
+        if service == .strava {
+            return uploadSavesFirst ? "HealthSync saves it to Apple Health first, then sends Garmin's original file to Strava."
+                : "HealthSync sends this ride to Strava, where it shows with your usual privacy settings."
         }
+        return current.garminActivities.isEmpty ? "HealthSync rebuilds it from Strava's per-second data and saves it to Apple Health."
+            : "HealthSync saves it to Apple Health from Garmin's file, with power, cadence and route."
     }
 
     private func start(_ actions: [ImportQueue.Item.Action]) {
@@ -626,4 +615,34 @@ private struct MeasurementChart: View {
     }
     .environment(ActivitiesModel.preview)
     .environment(ImportModel.preview)
+}
+
+/// A dashed chip for a place that doesn't have this ride yet: "+ Apple Health", or "Uploading…" while it's queued.
+private struct MissingCopyChip: View {
+    let service: Service
+    let isQueued: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                if isQueued {
+                    ProgressView().controlSize(.mini)
+                    Text(service == .strava ? "Uploading…" : "Saving…")
+                } else {
+                    Image(systemName: "plus")
+                    Text(service.displayName)
+                }
+            }
+            .font(.subheadline)
+            .foregroundStyle(isQueued ? Color.secondary : Color.accentColor)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 7)
+            .overlay(Capsule().strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [4, 3])).foregroundStyle(.secondary))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .disabled(isQueued)
+        .accessibilityLabel(service == .strava ? "Upload to Strava" : "Save to Apple Health")
+    }
 }
