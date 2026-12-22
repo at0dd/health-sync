@@ -322,7 +322,7 @@ private struct ComparisonTable: View {
     }
 
     private static func stravaHasNoEnergy(_ record: ActivityRecord) -> String? {
-        if case .strava = record { "Strava doesn't include energy in the activity details it gives other apps." } else { nil }
+        if case .strava = record { "Strava's activity list doesn't include energy." } else { nil }
     }
 
     private var rows: [Row] {
