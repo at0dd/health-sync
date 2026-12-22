@@ -5,4 +5,4 @@ HealthSync calls Garmin's and Strava's APIs directly from the iPhone and writes 
 ## Consequences
 
 - Sync timing depends on iOS background refresh and on the app being opened. No fixed timing is guaranteed.
-- The Strava client secret ships inside the app. That's acceptable while it's a personal tool. The App Store version must switch to "each user brings their own API app" or add a small token-exchange server, behind the same credentials interface.
+- With no server to hold a Strava client secret, each user brings their own Strava API app and enters its Client ID and Secret in Settings (decided 2026-12-22; the repository is public, so a built-in secret isn't an option). A small token-exchange server remains the alternative if that setup proves too much for App Store users.

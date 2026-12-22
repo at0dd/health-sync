@@ -3,9 +3,10 @@ import SwiftUI
 struct SettingsView: View {
     @Environment(AppRouter.self) private var router
     @Environment(GarminConnection.self) private var garmin
+    @Environment(StravaConnection.self) private var strava
     @State private var path: [Destination] = []
 
-    enum Destination: Hashable { case appleHealth, garmin, mergePriority }
+    enum Destination: Hashable { case appleHealth, garmin, strava, mergePriority }
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -17,7 +18,9 @@ struct SettingsView: View {
                     NavigationLink(value: Destination.garmin) {
                         LabeledContent("Garmin Connect", value: garminSummary)
                     }
-                    LabeledContent("Strava", value: "Coming soon")
+                    NavigationLink(value: Destination.strava) {
+                        LabeledContent("Strava", value: stravaSummary)
+                    }
                 }
 
                 Section {
@@ -37,7 +40,14 @@ struct SettingsView: View {
                 switch destination {
                 case .appleHealth: AppleHealthSettingsView()
                 case .garmin: GarminSettingsView()
+                case .strava: StravaSettingsView()
                 case .mergePriority: MergePriorityView()
+                }
+            }
+            .onChange(of: router.showStravaSettings, initial: true) {
+                if router.showStravaSettings {
+                    path = [.strava]
+                    router.showStravaSettings = false
                 }
             }
             .onChange(of: router.showGarminSettings, initial: true) {
@@ -46,6 +56,14 @@ struct SettingsView: View {
                     router.showGarminSettings = false
                 }
             }
+        }
+    }
+
+    private var stravaSummary: String {
+        switch strava.status {
+        case .notConfigured, .notConnected: "Not connected"
+        case .revoked: "Disconnected"
+        case .connected: "Connected"
         }
     }
 

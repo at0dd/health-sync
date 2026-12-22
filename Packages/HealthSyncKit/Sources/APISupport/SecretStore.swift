@@ -1,7 +1,7 @@
 import Foundation
 import Security
 
-/// Somewhere to keep a secret such as the Garmin API key.
+/// Somewhere to keep a secret such as the Garmin API key or Strava tokens.
 public protocol SecretStore: Sendable {
     func read() throws -> String?
     func write(_ secret: String) throws
@@ -15,6 +15,8 @@ public struct KeychainSecretStore: SecretStore {
     public let account: String
 
     public static let garminAPIKey = KeychainSecretStore(service: "io.atodd.healthsync.garmin", account: "personal-api-key")
+    public static let stravaCredentials = KeychainSecretStore(service: "io.atodd.healthsync.strava", account: "api-app")
+    public static let stravaToken = KeychainSecretStore(service: "io.atodd.healthsync.strava", account: "token")
 
     public init(service: String, account: String) {
         self.service = service

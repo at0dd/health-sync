@@ -6,6 +6,7 @@ struct RootView: View {
     @Environment(GarminConnection.self) private var garmin
     @Environment(ActivitiesModel.self) private var model
     @Environment(ImportModel.self) private var imports
+    @Environment(StravaConnection.self) private var strava
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
@@ -18,7 +19,8 @@ struct RootView: View {
                 Tab("Transfers", systemImage: "arrow.left.arrow.right", value: AppRouter.Tab.transfers) {
                     TransfersView()
                 }
-                .badge(garmin.status().needsAttention || imports.garminConnectStillSyncing || imports.hasFailures ? Text("!") : nil)
+                .badge(garmin.status().needsAttention || imports.garminConnectStillSyncing || imports.hasFailures
+                        || strava.status.needsAttention ? Text("!") : nil)
                 Tab("Settings", systemImage: "gearshape", value: .settings) {
                     SettingsView()
                 }
@@ -34,6 +36,8 @@ struct RootView: View {
             }
             // Imports run while the app is open; pick up where they stopped when it comes back.
             .task { await imports.observeHealthChanges() }
+            // Notices at launch if the athlete revoked HealthSync's access on Strava's website.
+            .task { if case .connected = strava.status { try? await strava.testConnection() } }
             .onChange(of: scenePhase) {
                 if scenePhase == .active {
                     imports.resume()

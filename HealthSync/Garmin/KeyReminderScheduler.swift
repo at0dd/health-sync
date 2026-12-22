@@ -6,9 +6,11 @@ nonisolated struct KeyReminderScheduler: Sendable {
     /// Notifications carry this so tapping one opens Settings › Garmin.
     static let routeKey = "route"
     static let garminSettingsRoute = "garmin-settings"
+    static let stravaSettingsRoute = "strava-settings"
 
     private static let expiryPrefix = "garmin-key-expiry-"
     private static let rejectedID = "garmin-key-rejected"
+    private static let stravaRevokedID = "strava-revoked"
 
     private var center: UNUserNotificationCenter { .current() }
 
@@ -44,6 +46,20 @@ nonisolated struct KeyReminderScheduler: Sendable {
         content.sound = .default
         content.userInfo = [Self.routeKey: Self.garminSettingsRoute]
         try? await center.add(UNNotificationRequest(identifier: Self.rejectedID, content: content, trigger: nil))
+    }
+
+    func notifyStravaRevoked() async {
+        let content = UNMutableNotificationContent()
+        content.title = "Strava disconnected"
+        content.body = "Strava no longer allows HealthSync access. Tap to connect again."
+        content.sound = .default
+        content.userInfo = [Self.routeKey: Self.stravaSettingsRoute]
+        try? await center.add(UNNotificationRequest(identifier: Self.stravaRevokedID, content: content, trigger: nil))
+    }
+
+    func cancelStravaRevokedNotice() async {
+        center.removePendingNotificationRequests(withIdentifiers: [Self.stravaRevokedID])
+        center.removeDeliveredNotifications(withIdentifiers: [Self.stravaRevokedID])
     }
 
     func cancelRejectedNotice() async {

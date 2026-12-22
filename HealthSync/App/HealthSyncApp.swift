@@ -1,5 +1,7 @@
+import APISupport
 import GarminClient
 import HealthStore
+import StravaClient
 import SyncEngine
 import SwiftUI
 import UserNotifications
@@ -10,6 +12,7 @@ struct HealthSyncApp: App {
     @State private var router: AppRouter
     @State private var garmin: GarminConnection
     @State private var imports: ImportModel
+    @State private var strava: StravaConnection
     private let notificationRouter: NotificationRouter
 
     init() {
@@ -27,6 +30,7 @@ struct HealthSyncApp: App {
             garmin = GarminConnection()
         }
         _garmin = State(initialValue: garmin)
+        _strava = State(initialValue: isSample ? Self.makeSampleStravaConnection() : StravaConnection())
         _model = State(initialValue: ActivitiesModel(
             store: store, garmin: garmin, garminIndexURL: isSample ? nil : GarminSummaryIndex.defaultFileURL
         ))
@@ -45,6 +49,8 @@ struct HealthSyncApp: App {
         #if DEBUG
         // `-OpenGarminSettings YES` opens Settings › Garmin, for screenshots without tapping.
         if UserDefaults.standard.bool(forKey: "OpenGarminSettings") { router.openGarminSettings() }
+        // `-OpenStravaSettings YES` opens Settings › Strava.
+        if UserDefaults.standard.bool(forKey: "OpenStravaSettings") { router.openStravaSettings() }
         // `-ShowImportPreview YES` opens Transfers › Import from Garmin › Preview (last 30 days);
         // add `-AutoImport YES` to start the Import too.
         if UserDefaults.standard.bool(forKey: "ShowImportPreview") || UserDefaults.standard.bool(forKey: "OpenTransfers") {
@@ -60,7 +66,31 @@ struct HealthSyncApp: App {
                 .environment(router)
                 .environment(garmin)
                 .environment(imports)
+                .environment(strava)
+                .onOpenURL { url in
+                    guard StravaAuthorization.isCallback(url) else { return }
+                    Task { await strava.finishAppSignIn(url) }
+                }
         }
+    }
+
+    /// In sample data mode Strava's credentials and tokens are kept in memory. `-SampleStrava configured`
+    /// fakes an entered API app; `-SampleStrava connected` a connected athlete.
+    private static func makeSampleStravaConnection() -> StravaConnection {
+        let credentials = InMemorySecretStore(), tokens = InMemorySecretStore()
+        let defaults = UserDefaults(suiteName: "SampleData")!
+        defaults.removeObject(forKey: "strava.revoked")
+        let connection = StravaConnection(credentialStore: credentials, tokenStore: tokens, defaults: defaults, isSample: true)
+        #if DEBUG
+        let mode = UserDefaults.standard.string(forKey: "SampleStrava")
+        if mode == "configured" || mode == "connected" {
+            try? connection.saveCredentials(StravaCredentials(clientID: "12345", clientSecret: String(repeating: "0", count: 40)))
+        }
+        if mode == "connected" {
+            Task { await connection.connectSample() }
+        }
+        #endif
+        return connection
     }
 
     /// In sample data mode the Garmin key is kept in memory, so screenshots never touch the real Keychain,
