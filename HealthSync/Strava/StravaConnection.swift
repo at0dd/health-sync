@@ -16,6 +16,12 @@ final class StravaConnection {
     private(set) var isRevoked: Bool
     /// Goes up whenever the connection changes, so lists know to reload.
     private(set) var generation = 0
+    /// True while swapping the Strava app's sign-in code for tokens.
+    private(set) var isFinishingSignIn = false
+    /// Why signing in through the Strava app failed, for Settings › Strava to show.
+    var signInError: String?
+    /// The `state` sent to the Strava app, waiting for its redirect back.
+    private var pendingAppState: String?
 
     private let credentialStore: any SecretStore
     private let tokenStore: any SecretStore
@@ -65,11 +71,21 @@ final class StravaConnection {
         self.credentials = credentials
     }
 
-    /// Opens Strava's sign-in page, then swaps the returned code for tokens.
-    func connect(using session: WebAuthenticationSession) async throws {
+    /// Signs in through the Strava app when it's installed, as Strava asks for on iOS: a web sign-in
+    /// gets handed over to the app, which then can't return to the web session. The app opens
+    /// `healthsync://localhost/strava` when done, which arrives at `finishAppSignIn(_:)`. Without the
+    /// app, opens Strava's sign-in page and swaps the returned code for tokens here.
+    func connect(using session: WebAuthenticationSession, openURL: OpenURLAction) async throws {
         guard let credentials else { return }
         if isSample { return await connectSample() }
         let state = UUID().uuidString
+        signInError = nil
+        pendingAppState = state
+        let appURL = StravaAuthorization.authorizeURL(clientID: credentials.clientID, state: state, inStravaApp: true)
+        if await withCheckedContinuation({ continuation in openURL(appURL) { continuation.resume(returning: $0) } }) {
+            return
+        }
+        pendingAppState = nil
         let callback = try await session.authenticate(
             using: StravaAuthorization.authorizeURL(clientID: credentials.clientID, state: state),
             callback: .customScheme(StravaAuthorization.callbackScheme),
@@ -80,6 +96,23 @@ final class StravaConnection {
         let client = StravaClient(credentials: credentials, tokenStore: tokenStore)
         let token = try await client.exchange(code: code, grantedScopes: scopes)
         try saveToken(token)
+    }
+
+    /// Handles the Strava app's redirect back after the user approved or declined.
+    func finishAppSignIn(_ url: URL) async {
+        guard let state = pendingAppState, let credentials else { return }
+        pendingAppState = nil
+        isFinishingSignIn = true
+        defer { isFinishingSignIn = false }
+        do {
+            let (code, scopes) = try StravaAuthorization.code(fromCallback: url, expectedState: state)
+            let token = try await StravaClient(credentials: credentials, tokenStore: tokenStore)
+                .exchange(code: code, grantedScopes: scopes)
+            try saveToken(token)
+        } catch StravaError.accessDenied {
+        } catch {
+            signInError = error.localizedDescription
+        }
     }
 
     /// Pretends to sign in, for sample data mode.

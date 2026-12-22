@@ -90,8 +90,12 @@ public enum StravaAuthorization {
     public static let redirectURI = "healthsync://localhost/strava"
     public static let callbackDomain = "localhost"
 
-    public static func authorizeURL(clientID: String, state: String) -> URL {
-        var components = URLComponents(string: "https://www.strava.com/oauth/mobile/authorize")!
+    /// Strava's sign-in page. With `inStravaApp`, the same request for the Strava app, which iOS hands
+    /// over to when it's installed; it opens `redirectURI` itself when the user approves.
+    public static func authorizeURL(clientID: String, state: String, inStravaApp: Bool = false) -> URL {
+        var components = URLComponents(string: inStravaApp
+            ? "strava://oauth/mobile/authorize"
+            : "https://www.strava.com/oauth/mobile/authorize")!
         components.queryItems = [
             URLQueryItem(name: "client_id", value: clientID),
             URLQueryItem(name: "redirect_uri", value: redirectURI),
@@ -101,6 +105,11 @@ public enum StravaAuthorization {
             URLQueryItem(name: "state", value: state),
         ]
         return components.url!
+    }
+
+    /// True for Strava's redirect back to HealthSync, `healthsync://localhost/strava?…`.
+    public static func isCallback(_ url: URL) -> Bool {
+        url.scheme == callbackScheme && url.host() == callbackDomain && url.path() == "/strava"
     }
 
     /// The one-time code and granted scopes from Strava's redirect.

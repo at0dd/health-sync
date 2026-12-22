@@ -67,6 +67,10 @@ struct HealthSyncApp: App {
                 .environment(garmin)
                 .environment(imports)
                 .environment(strava)
+                .onOpenURL { url in
+                    guard StravaAuthorization.isCallback(url) else { return }
+                    Task { await strava.finishAppSignIn(url) }
+                }
         }
     }
 

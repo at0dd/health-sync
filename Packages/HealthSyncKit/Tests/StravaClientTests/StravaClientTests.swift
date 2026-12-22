@@ -48,6 +48,16 @@ extension URLRequest {
         #expect(items["client_id"] == "12345" && items["response_type"] == "code" && items["state"] == "abc")
         #expect(items["redirect_uri"] == "healthsync://localhost/strava")
         #expect(items["scope"] == "read,activity:read_all,activity:write")
+
+        let app = StravaAuthorization.authorizeURL(clientID: "12345", state: "abc", inStravaApp: true)
+        #expect(app.scheme == "strava" && app.host == "oauth" && app.path == "/mobile/authorize")
+        #expect(URLComponents(url: app, resolvingAgainstBaseURL: false)!.queryItems == URLComponents(url: url, resolvingAgainstBaseURL: false)!.queryItems)
+    }
+
+    @Test func recognisesOnlyStravasCallback() {
+        #expect(StravaAuthorization.isCallback(URL(string: "healthsync://localhost/strava?state=abc&code=xyz")!))
+        #expect(!StravaAuthorization.isCallback(URL(string: "healthsync://localhost/garmin")!))
+        #expect(!StravaAuthorization.isCallback(URL(string: "https://localhost/strava")!))
     }
 
     @Test func readsTheCallback() throws {

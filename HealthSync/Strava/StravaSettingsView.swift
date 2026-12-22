@@ -59,10 +59,13 @@ struct StravaSettingsView: View {
             }
         }
         .navigationTitle("Strava")
-        .alert("Couldn't Connect to Strava", isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })) {
+        .alert("Couldn't Connect to Strava", isPresented: Binding(
+            get: { errorMessage != nil || strava.signInError != nil },
+            set: { if !$0 { errorMessage = nil; strava.signInError = nil } }
+        )) {
             Button("OK", role: .cancel) {}
         } message: {
-            Text(errorMessage ?? "")
+            Text(errorMessage ?? strava.signInError ?? "")
         }
     }
 
@@ -192,7 +195,7 @@ struct StravaSettingsView: View {
             } label: {
                 HStack {
                     Spacer()
-                    if isWorking { ProgressView().tint(.white) } else { Text("Connect with Strava").fontWeight(.semibold) }
+                    if isWorking || strava.isFinishingSignIn { ProgressView().tint(.white) } else { Text("Connect with Strava").fontWeight(.semibold) }
                     Spacer()
                 }
                 .padding(.vertical, 4)
@@ -201,7 +204,7 @@ struct StravaSettingsView: View {
             .tint(Self.stravaOrange)
             .listRowBackground(Color.clear)
             .listRowInsets(EdgeInsets())
-            .disabled(isWorking)
+            .disabled(isWorking || strava.isFinishingSignIn)
         } footer: {
             Text("Strava asks you to allow HealthSync to read all your activities, including private ones, and to upload activities. Uploading arrives in a later update.")
         }
@@ -239,7 +242,7 @@ struct StravaSettingsView: View {
         isWorking = true
         defer { isWorking = false }
         do {
-            try await strava.connect(using: webAuthenticationSession)
+            try await strava.connect(using: webAuthenticationSession, openURL: openURL)
         } catch let error as ASWebAuthenticationSessionError where error.code == .canceledLogin {
         } catch StravaError.accessDenied {
         } catch {
