@@ -39,7 +39,7 @@ struct ActivityDetailView: View {
                 header
                 if isComparing { sourceChips }
                 mergeStatus
-                transferButtons
+                transferStatus
                 if let route = routeContent {
                     RouteMap(
                         coordinates: route.mapCoordinates,
@@ -62,6 +62,9 @@ struct ActivityDetailView: View {
         }
         .navigationTitle(current.name)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) { shareMenu }
+        }
         .task(id: "\(records.map(\.id))-\(attempt)") { await loadRecords() }
         .sheet(isPresented: $showingMerge) {
             NavigationStack {
@@ -186,58 +189,69 @@ struct ActivityDetailView: View {
         }
     }
 
-    /// Save to Apple Health and Upload to Strava, when either has no copy yet and its Service is connected.
-    @ViewBuilder private var transferButtons: some View {
+    /// What the share button can do for this Activity: each action only when that place has no copy
+    /// yet and its Service is connected.
+    private var saveActions: [ImportQueue.Item.Action] {
         let save = ActivityTransfers.saveToAppleHealth(current).map { [$0] } ?? []
+        return imports.canRun(save) ? save : []
+    }
+
+    private var uploadActions: [ImportQueue.Item.Action] {
         let upload = ActivityTransfers.uploadToStrava(current)
-        let showsSave = imports.canRun(save) && !imports.isQueued(upload)
-        let showsUpload = imports.canRun(upload)
-        if showsSave || showsUpload {
-            VStack(alignment: .leading, spacing: 8) {
-                // Side by side when both fit on one line each, otherwise one above the other.
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 10) { buttons(showsSave: showsSave, save: save, showsUpload: showsUpload, upload: upload) }
-                    VStack(alignment: .leading, spacing: 10) { buttons(showsSave: showsSave, save: save, showsUpload: showsUpload, upload: upload) }
+        return imports.canRun(upload) ? upload : []
+    }
+
+    /// Uploading a ride that's only on Garmin saves it to Apple Health first.
+    private var uploadSavesFirst: Bool { uploadActions.count > 1 }
+
+    /// Share › Save to Apple Health and Upload to Strava, in the navigation bar.
+    @ViewBuilder private var shareMenu: some View {
+        let save = saveActions, upload = uploadActions
+        if !save.isEmpty || !upload.isEmpty {
+            Menu {
+                if !save.isEmpty {
+                    Button { start(save) } label: {
+                        Label("Save to Apple Health", systemImage: "heart")
+                        Text(current.garminActivities.isEmpty ? "Rebuilt from Strava's data" : "With Garmin's power, cadence and route")
+                    }
+                    .disabled(imports.isQueued(save) || imports.isQueued(upload))
                 }
-                if showsUpload, save.first.map({ upload.contains($0) }) == true, !imports.isQueued(upload) {
-                    Text("Uploading saves it to Apple Health too, then sends Garmin's original file to Strava.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                if !upload.isEmpty {
+                    Button { start(upload) } label: {
+                        Label("Upload to Strava", systemImage: "arrow.up.circle")
+                        if uploadSavesFirst { Text("Saves it to Apple Health first") }
+                    }
+                    .disabled(imports.isQueued(upload))
                 }
+            } label: {
+                Label("Share", systemImage: "square.and.arrow.up")
             }
         }
     }
 
-    @ViewBuilder private func buttons(showsSave: Bool, save: [ImportQueue.Item.Action], showsUpload: Bool, upload: [ImportQueue.Item.Action]) -> some View {
-        if showsSave {
-            transferButton("Save to Apple Health", systemImage: "heart", actions: save, busy: "Saving…")
-        }
-        if showsUpload {
-            transferButton("Upload to Strava", systemImage: "arrow.up", actions: upload, busy: "Uploading…")
+    /// Shown under the header while this Activity is being saved or uploaded.
+    @ViewBuilder private var transferStatus: some View {
+        let upload = ActivityTransfers.uploadToStrava(current)
+        let save = ActivityTransfers.saveToAppleHealth(current).map { [$0] } ?? []
+        if imports.isQueued(upload) {
+            Label(uploadSavesFirst ? "Saving to Apple Health and uploading to Strava…" : "Uploading to Strava…", systemImage: "arrow.up.circle")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+        } else if imports.isQueued(save) {
+            Label("Saving to Apple Health…", systemImage: "heart")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
         }
     }
 
-    private func transferButton(_ title: String, systemImage: String, actions: [ImportQueue.Item.Action], busy: String) -> some View {
-        Button {
-            Task {
-                do {
-                    try await imports.start(actions: actions)
-                } catch {
-                    transferError = error.localizedDescription
-                }
-            }
-        } label: {
-            if imports.isQueued(actions) {
-                Label(busy, systemImage: "hourglass")
-            } else {
-                Label(title, systemImage: systemImage)
+    private func start(_ actions: [ImportQueue.Item.Action]) {
+        Task {
+            do {
+                try await imports.start(actions: actions)
+            } catch {
+                transferError = error.localizedDescription
             }
         }
-        .lineLimit(1)
-        .fixedSize()
-        .buttonStyle(.glass)
-        .buttonBorderShape(.capsule)
-        .disabled(imports.isQueued(actions))
     }
 
     private var copyCount: Int {
