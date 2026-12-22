@@ -45,13 +45,13 @@ There is no server. The app calls the Garmin and Strava APIs directly, and only 
 
 ### Strava
 
-- **Connection:** one shared Strava API app, raised to 10 athletes, with its credentials built into the app for now. Credentials sit behind one interface so the App Store version can switch to "each user brings their own API app" or a small token-exchange server.
+- **Connection:** each user brings their own Strava API app (decided 2026-12-22, because the repository is public and a built-in secret would be exposed). Settings › Strava walks through creating it at strava.com/settings/api with Authorization Callback Domain `localhost`, then takes the Client ID and Client Secret and keeps them in the Keychain. Sign-in uses Strava's mobile authorize page in a web authentication session, redirecting to `healthsync://localhost/strava`. Scopes are `read,activity:read_all,activity:write`; if the user grants fewer, Settings says what's missing and offers to connect again. Access tokens last six hours and are refreshed ten minutes before they expire; Strava can hand back a new refresh token, which replaces the old one at once. Disconnecting calls `/oauth/revoke` and deletes the tokens. A refused refresh or a 401 marks Strava as disconnected, with one notification and a warning on Transfers.
 - **Uploads:** through `POST /uploads`, as a FIT file **built from the Apple Health Workout**. Strava's own Apple Health import only takes workouts recorded in Apple's Workout app, so it can't be relied on.
 - **Reads:** for duplicate checks, and for user-started **Imports** of Strava-only Activities. These are rebuilt from Strava's per-second data, because the API doesn't return original files.
 - **Limits:**
   - There's no API to delete or merge activities.
   - Strava rejects duplicate uploads.
-  - Rate limits are 200 requests per 15 minutes and 2,000 per day.
+  - Rate limits are 200 requests per 15 minutes and 2,000 per day overall, and 100 per 15 minutes and 1,000 per day for reads. Windows reset on the quarter hour and at midnight UTC. A new API app allows one athlete, which is enough for its owner.
   - Strava data may only be shown to the user it belongs to.
 
 ### Apple Health as source of truth ([ADR 0003](adr/0003-apple-health-source-of-truth.md))
@@ -113,6 +113,7 @@ A normal Xcode project whose file list mirrors the folders on disk, plus local S
 | `Core` | Shared Activity format, Duplicate Group detection, Merge planning, Previews. Pure Swift with no iOS framework dependencies. |
 | `FITCodec` | Reading FIT files into Measurements and a route (and writing minimal ones for generated data) with [garmin/fit-swift-sdk](https://github.com/garmin/fit-swift-sdk). |
 | `HealthStore` | Apple Health behind an interface, with an in-memory fake. |
+| `APISupport` | HTTP transport and Keychain storage shared by the API clients. |
 | `GarminClient` | Personal API client. |
 | `StravaClient` | Strava API client. |
 | `SyncEngine` | Queue, Staging, background tasks and rate limits. |
@@ -136,5 +137,8 @@ A normal Xcode project whose file list mirrors the folders on disk, plus local S
    2. **Garmin in the list:** Refresh into a device-only Summary index (90 days at first, older as you scroll, new on launch and pull-to-refresh). Duplicate Groups shown as one row, matched by time for now (Garmin activity ID matching waits on checking whether Garmin Connect's workouts carry it). Name search. A Garmin-only Activity's detail screen downloads its FIT file into memory. Every type is shown; only cycling can be imported. The warning that Garmin Connect still writes workouts to Apple Health moves to PR 3: until Imports exist, turning that sync off would leave Apple Health without those workouts.
    3. **Import without duplicates:** Transfers › Import from Garmin › range (30 days, 90 days, this year, all time, custom) › Preview (New with toggles, Duplicates, Skipped with reasons) › Import. FIT → Workout with heart rate, power, cadence, speed, distance and active energy (each a total for the ride), route with altitude, indoor flag and sync identifier `garmin:<id>`; the Garmin name stays local. Duplicates are left alone until PR 4. Runs while the app is open and resumes on the next launch; it pauses for a rejected key, rate limits, a locked iPhone or missing permission. At most one Garmin request per second, with backoff when rate-limited. Write permission is asked before the first Import. Transfers warns when Garmin Connect saves a Workout after the first Import. The Import queue is a device-only file for now; it moves to SwiftData with Links when CloudKit sync arrives.
    4. **Duplicates and Merge:** the detail screen compares every record of a Duplicate Group side by side (a stats column and a chart line per record, with chips to show or hide each). Merges are pre-filled from the Merge Priority, so the Preview is the confirmation. The merge screen has one row per part (times and totals, heart rate, power, cadence, speed, route) with a source menu listing only copies that have it. A merged Workout gets its own sync identifier (`merge:garmin:<id>`) and `HealthSyncMerge` metadata; HealthSync then deletes its own earlier copies with their samples, since replacing by sync identifier would leave the samples behind. Other apps' copies go on the Cleanup Checklist, which ticks items off when they're deleted in Health (only while other apps' Workouts are readable, so missing read access can't clear it). Merge Priority lives in UserDefaults and the Checklist in a device-only file until SwiftData and CloudKit arrive.
-3. **M3: Strava Import and viewing.**
+3. **M3: Strava Import and viewing**, as three pull requests (agreed 2026-12-22):
+   1. **Strava connection:** Settings › Strava setup steps, Client ID and Secret saved to the Keychain, Connect with Strava, Test Connection, missing-scope warning, Disconnect (revokes the token), and handling revoked access (notification, Transfers warning, badge). `HTTPTransport` and `SecretStore` move into a shared `APISupport` package used by both clients.
+   2. **Strava in the list:** a device-only Summary index of Strava Activities, Duplicate Groups that include Strava, and the detail screen's charts and route from Strava's streams, including the side-by-side comparison.
+   3. **Import from Strava:** Strava-only Activities rebuilt from streams into Apple Health through the same Preview, queue and history as Garmin Imports. Strava joins the Merge Priority, last by default.
 4. **M4: Syncing.** Auto-Sync and Upload to Strava.

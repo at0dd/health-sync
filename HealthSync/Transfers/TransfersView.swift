@@ -6,6 +6,7 @@ import SyncEngine
 struct TransfersView: View {
     @Environment(GarminConnection.self) private var garmin
     @Environment(ImportModel.self) private var imports
+    @Environment(StravaConnection.self) private var strava
     @Environment(AppRouter.self) private var router
     @State private var showingKeySheet = false
     @State private var showingImport = false
@@ -17,6 +18,21 @@ struct TransfersView: View {
                 if garmin.status().needsAttention {
                     Section {
                         GarminKeyWarning { showingKeySheet = true }
+                    }
+                }
+                if strava.status.needsAttention {
+                    Section {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Label("Strava Disconnected", systemImage: "exclamationmark.triangle.fill")
+                                .font(.headline)
+                                .foregroundStyle(.red)
+                            Text("Strava no longer allows HealthSync access, for example because it was removed in Strava's settings.")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                            Button("Connect Again") { router.openStravaSettings() }
+                                .buttonStyle(.glassProminent)
+                        }
+                        .padding(.vertical, 4)
                     }
                 }
                 if imports.garminConnectStillSyncing {

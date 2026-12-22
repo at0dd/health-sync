@@ -9,10 +9,17 @@ final class AppRouter {
     var selectedTab = Tab.activities
     /// Set to open Settings › Garmin; the Settings screen clears it once shown.
     var showGarminSettings = false
+    /// Set to open Settings › Strava; the Settings screen clears it once shown.
+    var showStravaSettings = false
 
     func openGarminSettings() {
         selectedTab = .settings
         showGarminSettings = true
+    }
+
+    func openStravaSettings() {
+        selectedTab = .settings
+        showStravaSettings = true
     }
 }
 
@@ -26,8 +33,11 @@ final class NotificationRouter: NSObject, UNUserNotificationCenterDelegate {
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
         let route = response.notification.request.content.userInfo[KeyReminderScheduler.routeKey] as? String
-        guard route == KeyReminderScheduler.garminSettingsRoute else { return }
-        await MainActor.run { router.openGarminSettings() }
+        switch route {
+        case KeyReminderScheduler.garminSettingsRoute: await MainActor.run { router.openGarminSettings() }
+        case KeyReminderScheduler.stravaSettingsRoute: await MainActor.run { router.openStravaSettings() }
+        default: break
+        }
     }
 
     /// Show reminders even while the app is open.

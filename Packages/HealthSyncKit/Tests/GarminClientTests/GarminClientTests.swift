@@ -1,3 +1,4 @@
+import APISupport
 import Foundation
 @testable import GarminClient
 import Testing

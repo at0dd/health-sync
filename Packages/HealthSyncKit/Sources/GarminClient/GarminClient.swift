@@ -1,3 +1,4 @@
+import APISupport
 import Foundation
 
 /// Client for the Garmin Connect Personal API.
