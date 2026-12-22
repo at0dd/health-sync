@@ -60,8 +60,8 @@ _Avoid_: Mapping, association
 ### Moving data
 
 **Import**:
-A one-off, user-approved transfer of Activities from one Service (Garmin or Strava) into Apple Health over a chosen date range.
-_Avoid_: Backfill, history sync
+A one-off transfer of Activities from Garmin or Strava into Apple Health over a date range the user chooses, after the user approves its Preview. An Import always ends in Apple Health.
+_Avoid_: Backfill, history sync, sync (for an Import)
 
 **Upload**:
 Sending a HealthSync-created Workout to Strava.
@@ -75,5 +75,13 @@ _Avoid_: Dry run, plan
 Temporary, device-only storage that holds downloaded data between download and the write to Apple Health.
 
 **Auto-Sync**:
-Continuous Garmin → Apple Health → Strava transfer of new Activities, starting from the day it is switched on.
+The only automatic transfer: new Activities go Garmin → Apple Health → Strava, starting from the day it is switched on. Duplicate Groups it finds wait for the user's review.
 _Avoid_: Background sync, live sync
+
+**Refresh**:
+Downloading Summaries from Garmin or Strava so their Activities appear in the Activities list. A Refresh writes nothing to Apple Health or Strava.
+_Avoid_: Sync, fetch, import (for a Refresh)
+
+**Transfers**:
+The tab that holds Imports, Uploads, Auto-Sync status, Duplicate Groups waiting for review and the Cleanup Checklist.
+_Avoid_: Sync tab

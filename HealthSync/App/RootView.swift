@@ -2,17 +2,21 @@ import SwiftUI
 
 struct RootView: View {
     @AppStorage("hasCompletedSetup") private var hasCompletedSetup = false
+    @Environment(AppRouter.self) private var router
+    @Environment(GarminConnection.self) private var garmin
 
     var body: some View {
+        @Bindable var router = router
         if hasCompletedSetup {
-            TabView {
-                Tab("Activities", systemImage: "figure.outdoor.cycle") {
+            TabView(selection: $router.selectedTab) {
+                Tab("Activities", systemImage: "figure.outdoor.cycle", value: .activities) {
                     ActivitiesView()
                 }
-                Tab("Sync", systemImage: "arrow.triangle.2.circlepath") {
-                    SyncView()
+                Tab("Transfers", systemImage: "arrow.left.arrow.right", value: AppRouter.Tab.transfers) {
+                    TransfersView()
                 }
-                Tab("Settings", systemImage: "gearshape") {
+                .badge(garmin.status().needsAttention ? Text("!") : nil)
+                Tab("Settings", systemImage: "gearshape", value: .settings) {
                     SettingsView()
                 }
             }
