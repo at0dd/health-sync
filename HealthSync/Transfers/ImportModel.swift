@@ -27,6 +27,7 @@ final class ImportModel {
     private var queue: ImportQueue?
     private var runTask: Task<Void, Never>?
     private var retryTask: Task<Void, Never>?
+    private var hasLoadedQueue = false
 
     /// After Garmin rate-limits an Import, wait this long before trying again by itself.
     static let rateLimitPause: Duration = .seconds(5 * 60)
@@ -54,6 +55,11 @@ final class ImportModel {
         let service: any GarminActivityService = garmin.activityService() ?? UnavailableGarmin()
         let queue = ImportQueue(service: service, writer: store, staging: staging, fileURL: queueURL)
         self.queue = queue
+        // A finished Import's result is shown only until the app closes.
+        if !hasLoadedQueue {
+            hasLoadedQueue = true
+            if await !queue.state.hasPending { await queue.clearFinished() }
+        }
         state = await queue.state
         pause = nil
         resume()
@@ -109,8 +115,9 @@ final class ImportModel {
         pause = nil
     }
 
-    /// Clears a finished Import's results from the Transfers tab.
+    /// Clears a finished Import's results from the Transfers tab. Does nothing while one is running.
     func clearFinished() async {
+        guard !state.hasPending else { return }
         await queue?.clearFinished()
         if let queue { state = await queue.state }
     }

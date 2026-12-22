@@ -46,6 +46,8 @@ struct TransfersView: View {
             .sheet(isPresented: $showingKeySheet) { GarminKeySheet() }
             .sheet(isPresented: $showingImport) { GarminImportSheet() }
             .task { await imports.checkGarminConnectSync() }
+            // A finished Import's result stays until the user leaves this tab.
+            .onDisappear { Task { await imports.clearFinished() } }
             #if DEBUG
             .onAppear { if UserDefaults.standard.bool(forKey: "ShowImportPreview") && imports.state.items.isEmpty { showingImport = true } }
             #endif
@@ -105,8 +107,6 @@ private struct ImportStatus: View {
                     }
                     .foregroundStyle(.orange)
                 }
-                Button("Done") { Task { await imports.clearFinished() } }
-                    .buttonStyle(.glass)
             }
         }
         .padding(.vertical, 4)
