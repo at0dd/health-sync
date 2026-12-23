@@ -15,5 +15,17 @@
 			</array>
 		</dict>
 	</array>
+	<!-- Auto-Sync on background refresh (HealthSync/App/BackgroundSync.swift). Off until the app is installed
+	     with a paid developer account; set to true to switch it on. -->
+	<key>HealthSyncBackgroundRefresh</key>
+	<false/>
+	<key>BGTaskSchedulerPermittedIdentifiers</key>
+	<array>
+		<string>io.atodd.healthsync.autosync</string>
+	</array>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>fetch</string>
+	</array>
 </dict>
 </plist>

@@ -7,6 +7,7 @@ struct RootView: View {
     @Environment(ActivitiesModel.self) private var model
     @Environment(ImportModel.self) private var imports
     @Environment(StravaConnection.self) private var strava
+    @Environment(AutoSyncModel.self) private var autoSync
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
@@ -41,6 +42,8 @@ struct RootView: View {
                 async let importing: Void = imports.servicesChanged()
                 _ = await (list, importing)
             }
+            // Auto-Sync runs once the queue is ready at launch, and again after the key or Strava changes.
+            .onChange(of: imports.servicesGeneration) { Task { await autoSync.syncIfDue() } }
             // Shows the Strava copies of uploaded rides.
             .onChange(of: imports.uploadGeneration) { Task { await model.refreshStrava() } }
             // Imports run while the app is open; pick up where they stopped when it comes back.
@@ -48,8 +51,10 @@ struct RootView: View {
             // Notices at launch if the athlete revoked HealthSync's access on Strava's website.
             .task { if case .connected = strava.status { try? await strava.testConnection() } }
             .onChange(of: scenePhase) {
+                if scenePhase == .background, autoSync.isOn { BackgroundSync.schedule() }
                 if scenePhase == .active {
                     imports.resume()
+                    Task { await autoSync.syncIfDue() }
                     Task { await imports.refreshWriteAccess() }
                     Task { await imports.reconcileCleanup() }
                 }

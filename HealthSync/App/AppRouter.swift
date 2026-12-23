@@ -11,6 +11,8 @@ final class AppRouter {
     var showGarminSettings = false
     /// Set to open Settings › Strava; the Settings screen clears it once shown.
     var showStravaSettings = false
+    /// Set to open Settings › Auto-Sync; the Settings screen clears it once shown.
+    var showAutoSyncSettings = false
 
     func openGarminSettings() {
         selectedTab = .settings
@@ -20,6 +22,11 @@ final class AppRouter {
     func openStravaSettings() {
         selectedTab = .settings
         showStravaSettings = true
+    }
+
+    func openAutoSyncSettings() {
+        selectedTab = .settings
+        showAutoSyncSettings = true
     }
 }
 

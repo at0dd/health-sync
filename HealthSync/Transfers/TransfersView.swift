@@ -3,8 +3,7 @@ import SwiftUI
 import SyncEngine
 
 /// Imports from Garmin and Strava, Uploads to Strava, their progress and history, the Cleanup Checklist,
-/// plus warnings about the Garmin key, Strava access and Garmin Connect's own sync.
-/// Auto-Sync arrives in M4 › PR 2.
+/// Auto-Sync, plus warnings about the Garmin key, Strava access and Garmin Connect's own sync.
 struct TransfersView: View {
     @Environment(GarminConnection.self) private var garmin
     @Environment(ImportModel.self) private var imports
@@ -49,6 +48,9 @@ struct TransfersView: View {
                     Section {
                         ImportProgress()
                     }
+                }
+                if garmin.hasKey || strava.token != nil {
+                    AutoSyncSection()
                 }
                 Section {
                     if garmin.hasKey {
@@ -179,7 +181,7 @@ private struct TransferRow: View {
         return "\(services.map(\.displayName).formatted(.list(type: .and))) → \(destination)"
     }
 
-    /// "2 imported · 1 merged · 2 uploaded · Dec 22 at 11:18 AM".
+    /// "2 imported · 1 merged · 2 uploaded · Dec 22 at 11:18 AM", starting with "Auto-Sync" when it queued them.
     private var summary: String {
         let merged = transfer.imported.filter(\.isMerge).count
         let uploaded = transfer.imported.filter(\.isUpload).count
@@ -190,6 +192,7 @@ private struct TransferRow: View {
         if merged > 0 { parts.append("\(merged) merged") }
         if uploaded > 0 || onlyUploads { parts.append("\(uploaded) uploaded") }
         parts.append(transfer.created.formatted(date: .abbreviated, time: .shortened))
+        if transfer.isAutoSync == true { parts.insert("Auto-Sync", at: 0) }
         return parts.joined(separator: " · ")
     }
 }

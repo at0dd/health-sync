@@ -5,9 +5,10 @@ struct SettingsView: View {
     @Environment(GarminConnection.self) private var garmin
     @Environment(StravaConnection.self) private var strava
     @Environment(ImportModel.self) private var imports
+    @Environment(AutoSyncModel.self) private var autoSync
     @State private var path: [Destination] = []
 
-    enum Destination: Hashable { case appleHealth, garmin, strava, mergePriority }
+    enum Destination: Hashable { case appleHealth, garmin, strava, autoSync, mergePriority }
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -22,6 +23,16 @@ struct SettingsView: View {
                     NavigationLink(value: Destination.strava) {
                         LabeledContent("Strava", value: stravaSummary)
                     }
+                }
+
+                Section {
+                    NavigationLink(value: Destination.autoSync) {
+                        LabeledContent("Auto-Sync", value: autoSync.isOn ? "On" : "Off")
+                    }
+                } header: {
+                    Text("Syncing")
+                } footer: {
+                    Text("Brings new Garmin rides into Apple Health and Strava by themselves.")
                 }
 
                 Section {
@@ -42,6 +53,7 @@ struct SettingsView: View {
                 case .appleHealth: AppleHealthSettingsView()
                 case .garmin: GarminSettingsView()
                 case .strava: StravaSettingsView()
+                case .autoSync: AutoSyncSettingsView()
                 case .mergePriority: MergePriorityView()
                 }
             }
@@ -49,6 +61,12 @@ struct SettingsView: View {
                 if router.showStravaSettings {
                     path = [.strava]
                     router.showStravaSettings = false
+                }
+            }
+            .onChange(of: router.showAutoSyncSettings, initial: true) {
+                if router.showAutoSyncSettings {
+                    path = [.autoSync]
+                    router.showAutoSyncSettings = false
                 }
             }
             .onChange(of: router.showGarminSettings, initial: true) {
