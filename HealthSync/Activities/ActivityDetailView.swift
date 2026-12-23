@@ -140,19 +140,28 @@ struct ActivityDetailView: View {
                         if isShown { next.insert(record.id) } else { next.remove(record.id) }
                         if next.count < records.count { hidden = next }
                     } label: {
+                        // A legend for the charts and table: tinted with the record's colour while shown, outlined when hidden.
                         HStack(spacing: 6) {
-                            Image(systemName: isShown ? "checkmark.circle.fill" : "circle")
-                                .foregroundStyle(color(record))
-                            Text(RecordStyle.label(record))
                             if failures[record.id] != nil {
                                 Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
                             } else if loaded[record.id] == nil {
                                 ProgressView().controlSize(.mini)
+                            } else if isShown {
+                                Circle().fill(color(record)).frame(width: 8, height: 8)
+                            } else {
+                                Circle().strokeBorder(Color.secondary, lineWidth: 1).frame(width: 8, height: 8)
                             }
+                            Text(RecordStyle.label(record))
                         }
                         .font(.subheadline)
+                        .foregroundStyle(isShown ? Color.primary : Color.secondary)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 7)
+                        .background(Capsule().fill(isShown ? color(record).opacity(0.14) : Color.clear))
+                        .overlay(Capsule().strokeBorder(isShown ? color(record).opacity(0.45) : Color.secondary.opacity(0.35), lineWidth: 1))
+                        .contentShape(Capsule())
                     }
-                    .buttonStyle(.glass)
+                    .buttonStyle(.plain)
                     .accessibilityValue(isShown ? "Shown" : "Hidden")
                 }
                 ForEach(missingCopies, id: \.service) { missing in
@@ -638,7 +647,7 @@ private struct MissingCopyChip: View {
             .foregroundStyle(isQueued ? Color.secondary : Color.accentColor)
             .padding(.horizontal, 14)
             .padding(.vertical, 7)
-            .overlay(Capsule().strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [4, 3])).foregroundStyle(.secondary))
+            .overlay(Capsule().strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [4, 3])).foregroundStyle(Color.secondary.opacity(0.6)))
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
