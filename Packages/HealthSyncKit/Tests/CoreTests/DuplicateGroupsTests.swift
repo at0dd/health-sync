@@ -30,6 +30,14 @@ import Testing
         #expect(!DuplicateGroups.isSameActivity(workout(0, 60, kind: .cycling), workout(0, 60, kind: .running)))
     }
 
+    @Test func otherMatchesAnyKindOnlyAsANearIdenticalCopy() {
+        // Strava's "Workout" copy of a paddle from Apple Health: same times, no type.
+        #expect(DuplicateGroups.isSameActivity(workout(0, 60, kind: .paddling), workout(0.5, 60, kind: .other)))
+        // Overlapping, but not the same session.
+        #expect(!DuplicateGroups.isSameActivity(workout(0, 60, kind: .cycling), workout(1, 20, kind: .other)))
+        #expect(!DuplicateGroups.isSameActivity(workout(0, 60, kind: .cycling), workout(5, 60, kind: .other)))
+    }
+
     @Test func groupsAcrossServicesNewestFirst() {
         let ride = workout(0, 60)
         let watchCopy = workout(1, 58)
