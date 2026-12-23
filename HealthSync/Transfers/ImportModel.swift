@@ -25,6 +25,10 @@ final class ImportModel {
     private(set) var writeAccess = WriteAccess.none
     /// Goes up each time an Upload reaches Strava, so the Activities list can refresh Strava.
     private(set) var uploadGeneration = 0
+    /// When the rides behind `uploadGeneration`'s last change started, for refreshing those days.
+    private(set) var lastUploadedDays: [Date] = []
+    /// Goes up each time the queue is ready with the current Services, so Auto-Sync can run.
+    private(set) var servicesGeneration = 0
 
     typealias Store = any WorkoutStore & WorkoutWriter
     private let store: Store
@@ -62,6 +66,8 @@ final class ImportModel {
     }
 
     var hasPending: Bool { state.hasPending }
+    /// The queue has been set up with the Services, which happens shortly after launch.
+    var isReady: Bool { queue != nil }
     /// A Transfer in the history has rides that couldn't be imported.
     var hasFailures: Bool { state.hasFailures }
     var total: Int { state.running.reduce(0) { $0 + $1.items.count } }
@@ -75,14 +81,17 @@ final class ImportModel {
         runTask?.cancel()
         await runTask?.value
         let service: any GarminActivityService = garmin.activityService() ?? UnavailableGarmin()
+        // An in-memory queue (sample data) has no file to reload, so it carries on from the old one.
+        let carried = queueURL == nil ? await self.queue?.state : nil
         let queue = ImportQueue(service: service, strava: strava.activityService(), writer: store, staging: staging,
-                                fileURL: queueURL, checklist: checklist)
+                                fileURL: queueURL, checklist: checklist, state: carried)
         self.queue = queue
         await queue.removeExpired()
         await reconcileCleanup()
         state = await queue.state
         pause = nil
         resume()
+        servicesGeneration += 1
     }
 
     /// Continues a waiting Import, e.g. when the app comes back to the foreground. Waits instead while
@@ -112,7 +121,11 @@ final class ImportModel {
     }
 
     private func update(_ state: ImportQueue.State) async {
-        if Self.uploadedCount(state) != Self.uploadedCount(self.state) { uploadGeneration += 1 }
+        let uploaded = Self.uploaded(state).subtracting(Self.uploaded(self.state))
+        if !uploaded.isEmpty {
+            lastUploadedDays = state.items.filter { uploaded.contains($0.id) }.map(\.summary.start)
+            uploadGeneration += 1
+        }
         self.state = state
         // A Merge may have added to the Cleanup Checklist.
         cleanup = await checklist.items
@@ -143,8 +156,20 @@ final class ImportModel {
         await checkGarminConnectSync()
     }
 
-    private static func uploadedCount(_ state: ImportQueue.State) -> Int {
-        state.items.filter { $0.isUpload && $0.status == .imported }.count
+    private static func uploaded(_ state: ImportQueue.State) -> Set<String> {
+        Set(state.items.filter { $0.isUpload && $0.status == .imported }.map(\.id))
+    }
+
+    /// Returns once nothing is running, e.g. before a background refresh ends.
+    func waitUntilStopped() async {
+        while let runTask { await runTask.value }
+    }
+
+    /// Stops running without dropping anything, e.g. when iOS ends a background refresh. It continues on `resume()`.
+    func suspend() async {
+        retryTask?.cancel()
+        runTask?.cancel()
+        await runTask?.value
     }
 
     /// Stops the Import and drops what hasn't been imported yet.
@@ -272,6 +297,58 @@ final class ImportModel {
     /// Whether the Services these actions need are connected.
     func canRun(_ actions: [ImportQueue.Item.Action]) -> Bool {
         !actions.isEmpty && actions.allSatisfy { canRun(ImportQueue.Item(action: $0)) }
+    }
+
+    // MARK: - Auto-Sync
+
+    enum AutoSyncProblem: LocalizedError {
+        case garminUnavailable
+
+        var errorDescription: String? {
+            switch self {
+            case .garminUnavailable: "Garmin isn't reachable until its key is replaced in Settings › Garmin Connect."
+            }
+        }
+    }
+
+    /// Lists what's new over `window` on Garmin and, when needed, Strava, and works out what Auto-Sync does.
+    /// Strava-only rides are only looked for when Garmin's list is complete, or Garmin isn't used at all, so a
+    /// Garmin ride is never imported from Strava's copy.
+    func autoSyncPlan(window: DateInterval, options: AutoSyncPlan.Options) async throws -> AutoSyncPlan {
+        let garminService = garmin.activityService()
+        if garmin.hasKey && garminService == nil { throw AutoSyncProblem.garminUnavailable }
+        let stravaService = options.uploadToStrava || options.importStravaOnly ? strava.activityService() : nil
+        async let garminList = garminService?.allActivities(from: window.start, to: window.end)
+        async let stravaList = try? stravaService?.allActivities(from: window.start, to: window.end)
+        async let workouts = workouts(in: window)
+        let garminActivities = try await garminList
+        let stravaActivities = await stravaList
+        let all = try await workouts
+
+        var garminPreview = garminActivities.map {
+            ImportPreview(garmin: $0, workouts: all, queued: state.queuedIDs, priority: mergePriority)
+        }
+        if let stravaActivities { garminPreview?.checkStrava(stravaActivities) }
+        let stravaPreview = stravaActivities.map {
+            StravaImportPreview(strava: $0, workouts: all, garmin: garminActivities ?? [], queued: state.queuedStravaIDs)
+        }
+        return AutoSyncPlan(garmin: garminPreview, strava: stravaPreview, options: options, failed: Set(state.failed.map(\.id)))
+    }
+
+    /// Queues an Auto-Sync run as its own Transfer and starts. Never asks for permission, since it may run
+    /// with nobody looking; that's asked when Auto-Sync is turned on.
+    func start(autoSync plan: AutoSyncPlan) async throws {
+        guard let queue, !plan.isEmpty else { return }
+        guard await store.canWriteWorkouts() else { throw WorkoutWriteError.notAuthorized }
+        await queue.enqueue(plan.actions, isAutoSync: true)
+        state = await queue.state
+        resume()
+    }
+
+    /// Asks for permission to save Workouts, e.g. when Auto-Sync is turned on.
+    func requestWriteAccess() async throws {
+        try await store.requestWriteAuthorization()
+        await refreshWriteAccess()
     }
 
     /// Checks again what HealthSync may save, e.g. after the user changed it in iOS Settings.

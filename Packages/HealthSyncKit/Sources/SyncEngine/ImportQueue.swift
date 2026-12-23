@@ -114,11 +114,14 @@ public actor ImportQueue {
         public var id: UUID
         public var created: Date
         public var items: [Item]
+        /// Queued by Auto-Sync rather than from a Preview; `nil` in Transfers saved before Auto-Sync.
+        public var isAutoSync: Bool?
 
-        public init(id: UUID = UUID(), created: Date, items: [Item]) {
+        public init(id: UUID = UUID(), created: Date, items: [Item], isAutoSync: Bool = false) {
             self.id = id
             self.created = created
             self.items = items
+            self.isAutoSync = isAutoSync ? true : nil
         }
 
         public var pending: [Item] { items.filter { $0.status == .pending } }
@@ -199,9 +202,10 @@ public actor ImportQueue {
     /// - Parameter fileURL: where the queue is kept between launches, or `nil` to keep it in memory.
     /// - Parameter checklist: where Workouts replaced by a Merge are listed for the user to delete.
     /// - Parameter strava: where Strava Activities come from; `nil` while Strava isn't connected.
+    /// - Parameter state: the state to start from when there's no file, e.g. an in-memory queue's when Services change.
     public init(service: any GarminActivityService, strava: (any StravaActivityService)? = nil,
                 writer: any WorkoutStore & WorkoutWriter, staging: Staging, fileURL: URL?, checklist: CleanupChecklist? = nil,
-                uploadCheckInterval: Duration = .seconds(2)) {
+                uploadCheckInterval: Duration = .seconds(2), state initial: State? = nil) {
         self.uploadCheckInterval = uploadCheckInterval
         self.service = service
         self.strava = strava
@@ -211,7 +215,7 @@ public actor ImportQueue {
         self.fileURL = fileURL
         state = fileURL
             .flatMap { try? Data(contentsOf: $0) }
-            .flatMap { try? JSONDecoder().decode(State.self, from: $0) } ?? State()
+            .flatMap { try? JSONDecoder().decode(State.self, from: $0) } ?? initial ?? State()
     }
 
     public static var defaultFileURL: URL {
@@ -223,7 +227,8 @@ public actor ImportQueue {
 
     /// Adds approved Imports and Merges as a new Transfer. An item that failed in an earlier
     /// Transfer is tried again here, so its old failure is dropped.
-    public func enqueue(_ actions: [Item.Action], now: Date = .now) {
+    /// - Parameter isAutoSync: Auto-Sync queued it, which the history shows.
+    public func enqueue(_ actions: [Item.Action], now: Date = .now, isAutoSync: Bool = false) {
         let queued = Set(state.pending.map(\.id))
         let new = actions.map { Item(action: $0) }.filter { !queued.contains($0.id) }
         guard !new.isEmpty else { return }
@@ -232,7 +237,7 @@ public actor ImportQueue {
             state.transfers[index].items.removeAll { ids.contains($0.id) }
         }
         state.transfers.removeAll { $0.items.isEmpty }
-        state.transfers.append(Transfer(created: now, items: new))
+        state.transfers.append(Transfer(created: now, items: new, isAutoSync: isAutoSync))
         removeExpired(now: now)
     }
 

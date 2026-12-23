@@ -24,8 +24,15 @@ struct SampleStravaService: StravaActivityService {
     private final class Uploads: @unchecked Sendable {
         private let lock = NSLock()
         private var list: [StravaActivity] = []
+        private var recordings: [Int64: StravaRecording] = [:]
         var activities: [StravaActivity] { lock.withLock { list } }
-        func add(_ activity: StravaActivity) { lock.withLock { list.append(activity) } }
+        func add(_ activity: StravaActivity, recording: StravaRecording) {
+            lock.withLock {
+                list.append(activity)
+                recordings[activity.id] = recording
+            }
+        }
+        func recording(_ id: Int64) -> StravaRecording? { lock.withLock { recordings[id] } }
     }
 
     /// Copies every sample ride except the second newest (so one ride shows without Strava),
@@ -79,10 +86,13 @@ struct SampleStravaService: StravaActivityService {
     func upload(_ upload: StravaUpload) async throws -> StravaUploadStatus {
         try await Task.sleep(for: .milliseconds(600))
         let id = Int64.random(in: 1...1_000_000)
-        let dates = (try? FITActivity(fitData: upload.fitData))?.measurements.flatMap { $0.samples.map(\.date) } ?? []
-        if let start = dates.min(), let end = dates.max() {
+        let fit = try? FITActivity(fitData: upload.fitData)
+        let dates = fit?.measurements.flatMap { $0.samples.map(\.date) } ?? []
+        if let fit, let start = dates.min(), let end = dates.max() {
+            // Streams from the uploaded file, so the detail screen can show Strava's copy.
             uploads.add(StravaActivity(id: 31_000_000_000 + id, name: upload.name ?? "Afternoon Ride", sportType: upload.isTrainer ? "VirtualRide" : "Ride",
-                                       start: start, duration: end.timeIntervalSince(start)))
+                                       start: start, duration: end.timeIntervalSince(start)),
+                        recording: StravaRecording(measurements: fit.measurements, route: fit.route))
         }
         return StravaUploadStatus(id: id, state: .processing)
     }
@@ -94,7 +104,7 @@ struct SampleStravaService: StravaActivityService {
     func recording(of activity: StravaActivity) async throws -> StravaRecording {
         // Long enough to see the loading state, short enough not to annoy.
         try await Task.sleep(for: .milliseconds(500))
-        guard let recording = recordings[activity.id] else { throw StravaError.http(status: 404) }
+        guard let recording = recordings[activity.id] ?? uploads.recording(activity.id) else { throw StravaError.http(status: 404) }
         return recording
     }
 }

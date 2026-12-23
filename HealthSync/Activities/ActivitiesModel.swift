@@ -90,13 +90,13 @@ final class ActivitiesModel {
         }
     }
 
-    /// Loads the first page and starts listening for changes in Apple Health. Safe to call repeatedly.
+    /// Loads the first page and keeps the list current with Apple Health for as long as the calling task
+    /// runs. Called once from the root view, so a detail screen covering the list still sees saves.
     /// Garmin is started separately by `garminConnectionChanged()`.
-    func start() async {
+    func observeHealth() async {
         await reload()
         guard !observing else { return }
         observing = true
-        // The loop ends when the calling view's task is cancelled; the next `start()` resumes listening.
         defer { observing = false }
         for await _ in store.changes() {
             await reload()
@@ -217,6 +217,25 @@ final class ActivitiesModel {
         isRefreshingGarmin = true
         defer { isRefreshingGarmin = false }
         await runGarmin { try await garminIndex.refresh() }
+    }
+
+    /// Fetches the days of `dates` again from Garmin and Strava and reloads Apple Health: pull to refresh on a
+    /// detail screen, and after an Upload, whose Strava copy a Refresh misses when it's older than Strava's newest.
+    func refresh(days dates: [Date]) async {
+        async let health: Void = reload()
+        async let garmin: Void = refreshGarmin(days: dates)
+        async let strava: Void = refreshStrava(days: dates)
+        _ = await (health, garmin, strava)
+    }
+
+    private func refreshGarmin(days dates: [Date]) async {
+        guard let garminIndex, garminService != nil else { return }
+        await runGarmin { try await garminIndex.refresh(days: dates) }
+    }
+
+    func refreshStrava(days dates: [Date]) async {
+        guard let stravaIndex, stravaService != nil else { return }
+        await runStrava { try await stravaIndex.refresh(days: dates) }
     }
 
     private func loadOlderGarmin() async {

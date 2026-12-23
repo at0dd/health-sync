@@ -75,7 +75,7 @@ _Avoid_: Dry run, plan
 Temporary, device-only storage that holds downloaded data between download and the write to Apple Health.
 
 **Auto-Sync**:
-The only automatic transfer: new Activities go Garmin → Apple Health → Strava, starting from the day it is switched on. Duplicate Groups it finds wait for the user's review.
+The only automatic transfer: new Activities go Garmin → Apple Health → Strava, starting from the day it is switched on, plus Strava-only Activities into Apple Health when the user chooses. Duplicate Groups it finds wait for the user's review.
 _Avoid_: Background sync, live sync
 
 **Refresh**:

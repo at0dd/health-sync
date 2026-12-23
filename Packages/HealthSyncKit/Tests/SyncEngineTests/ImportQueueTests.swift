@@ -191,6 +191,25 @@ final class FakeGarmin: GarminActivityService, @unchecked Sendable {
         #expect(await relaunched.state.importedCount == 2)
     }
 
+    @Test func autoSyncTransfersAreMarkedAndKeptAcrossLaunches() async throws {
+        let file = URL.temporaryDirectory.appending(path: "queue-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let first = makeQueue(FakeGarmin(), InMemoryWorkoutStore(), file: file)
+        await first.enqueue([.importGarmin(ride(1))], isAutoSync: true)
+        await first.enqueue([.importGarmin(ride(2))])
+
+        let relaunched = makeQueue(FakeGarmin(), InMemoryWorkoutStore(), file: file)
+        #expect(await relaunched.state.transfers.map { $0.isAutoSync == true } == [true, false])
+    }
+
+    @Test func inMemoryQueueCanStartFromAnEarlierState() async {
+        let first = makeQueue(FakeGarmin(), InMemoryWorkoutStore())
+        await first.enqueue([ride(1)])
+        let next = ImportQueue(service: FakeGarmin(), writer: InMemoryWorkoutStore(), staging: staging, fileURL: nil,
+                               state: await first.state)
+        #expect(await next.state.pending.map(\.garminID) == [1])
+    }
+
     @Test func cancelDropsPendingAndTheirFiles() async throws {
         let garmin = FakeGarmin()
         let queue = makeQueue(garmin, InMemoryWorkoutStore())
