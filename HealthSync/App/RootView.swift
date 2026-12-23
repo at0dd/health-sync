@@ -30,6 +30,9 @@ struct RootView: View {
             // Starts Garmin at launch, and reconnects when the key is added, replaced, rejected or removed.
             // Asks again for any read access iOS considers undecided, e.g. after access changed. Shows nothing otherwise.
             .task { await model.requestAuthorization() }
+            // Loads the Activities list and keeps it current for as long as the app runs. Observing from the list
+            // itself would stop while a detail screen covers it, leaving that screen out of date after a save.
+            .task { await model.observeHealth() }
             .task { await imports.refreshWriteAccess() }
             .task(id: garmin.keyGeneration) {
                 async let list: Void = model.garminConnectionChanged()

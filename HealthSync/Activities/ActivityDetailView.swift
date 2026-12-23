@@ -22,8 +22,6 @@ struct ActivityDetailView: View {
     @State private var selectedDate: Date?
     @State private var showingMerge = false
     @State private var transferError: String?
-    /// The missing copy the user tapped, to confirm before saving or uploading.
-    @State private var confirming: Service?
 
     /// The Activity as it is now: a record may have joined its group since the screen opened,
     /// e.g. when Garmin's Refresh finishes.
@@ -165,21 +163,14 @@ struct ActivityDetailView: View {
                     .accessibilityValue(isShown ? "Shown" : "Hidden")
                 }
                 ForEach(missingCopies, id: \.service) { missing in
-                    MissingCopyChip(service: missing.service, isQueued: imports.isQueued(missing.actions)) {
-                        confirming = missing.service
+                    MissingCopyChip(service: missing.service, isQueued: imports.isQueued(missing.actions),
+                                    message: confirmMessage(missing.service)) {
+                        start(missing.actions)
                     }
                 }
             }
         }
         .scrollClipDisabled()
-        .confirmationDialog(confirmTitle, isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } }),
-                            titleVisibility: .visible, presenting: confirming) { service in
-            Button(service == .strava ? "Upload" : "Save") {
-                if let actions = missingCopies.first(where: { $0.service == service })?.actions { start(actions) }
-            }
-        } message: { service in
-            Text(confirmMessage(service))
-        }
     }
 
     @ViewBuilder private var mergeStatus: some View {
@@ -227,10 +218,6 @@ struct ActivityDetailView: View {
     /// Places without a copy that HealthSync can fill: Apple Health, then Strava.
     private var missingCopies: [(service: Service, actions: [ImportQueue.Item.Action])] {
         [(Service.appleHealth, saveActions), (.strava, uploadActions)].filter { !$0.1.isEmpty }
-    }
-
-    private var confirmTitle: String {
-        confirming == .strava ? "Upload to Strava?" : "Save to Apple Health?"
     }
 
     private func confirmMessage(_ service: Service) -> String {
@@ -627,13 +614,16 @@ private struct MeasurementChart: View {
 }
 
 /// A dashed chip for a place that doesn't have this ride yet: "+ Apple Health", or "Uploading…" while it's queued.
+/// Tapping it asks to confirm, in a popover pointing at the chip itself.
 private struct MissingCopyChip: View {
     let service: Service
     let isQueued: Bool
+    let message: String
     let action: () -> Void
+    @State private var confirming = false
 
     var body: some View {
-        Button(action: action) {
+        Button { confirming = true } label: {
             HStack(spacing: 6) {
                 if isQueued {
                     ProgressView().controlSize(.mini)
@@ -653,5 +643,11 @@ private struct MissingCopyChip: View {
         .buttonStyle(.plain)
         .disabled(isQueued)
         .accessibilityLabel(service == .strava ? "Upload to Strava" : "Save to Apple Health")
+        .confirmationDialog(service == .strava ? "Upload to Strava?" : "Save to Apple Health?", isPresented: $confirming,
+                            titleVisibility: .visible) {
+            Button(service == .strava ? "Upload" : "Save", action: action)
+        } message: {
+            Text(message)
+        }
     }
 }

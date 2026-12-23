@@ -60,7 +60,6 @@ struct ActivitiesView: View {
                 ActivityDetailView(activity: activity)
             }
             .refreshable { await model.refreshAll() }
-            .task { await model.start() }
             #if DEBUG
             // `-OpenFirstRide YES` opens the newest outdoor ride, for screenshots without tapping.
             // With Garmin connected it waits for Garmin's Refresh and opens a ride shown from Garmin.

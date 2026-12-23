@@ -90,13 +90,13 @@ final class ActivitiesModel {
         }
     }
 
-    /// Loads the first page and starts listening for changes in Apple Health. Safe to call repeatedly.
+    /// Loads the first page and keeps the list current with Apple Health for as long as the calling task
+    /// runs. Called once from the root view, so a detail screen covering the list still sees saves.
     /// Garmin is started separately by `garminConnectionChanged()`.
-    func start() async {
+    func observeHealth() async {
         await reload()
         guard !observing else { return }
         observing = true
-        // The loop ends when the calling view's task is cancelled; the next `start()` resumes listening.
         defer { observing = false }
         for await _ in store.changes() {
             await reload()

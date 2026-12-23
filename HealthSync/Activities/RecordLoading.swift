@@ -24,13 +24,13 @@ extension ActivitiesModel {
 
 /// How a record is named and coloured wherever records are compared.
 enum RecordStyle {
-    /// "Garmin", "Strava", "Garmin Connect", "Apple Watch", "Merged" or "HealthSync Import".
+    /// "Garmin", "Strava", "Garmin Connect", "Apple Watch", "Merged" or "Apple Health" (HealthSync's own import).
     static func label(_ record: ActivityRecord) -> String {
         switch record {
         case .garmin: Service.garmin.displayName
         case .strava: Service.strava.displayName
         case .workout(let workout) where workout.isMerge: "Merged"
-        case .workout(let workout) where workout.source == .healthSync: "HealthSync Import"
+        case .workout(let workout) where workout.source == .healthSync: "Apple Health"
         case .workout(let workout): workout.source.name
         }
     }
