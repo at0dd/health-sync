@@ -6,8 +6,9 @@ import Observation
 import StravaClient
 import SyncEngine
 
-/// Imports from Garmin and Strava into Apple Health: building the Preview, running the approved
-/// Import while the app is open, and resuming it on the next launch (docs/design.md › M2 › PR 3, M3 › PR 3).
+/// Imports from Garmin and Strava into Apple Health and Uploads to Strava: building the Preview, running
+/// the approved Transfer while the app is open, and resuming it on the next launch
+/// (docs/design.md › M2 › PR 3, M3 › PR 3, M4 › PR 1).
 @Observable
 final class ImportModel {
     /// The Import queue's items: what's waiting, what's done, what failed.
@@ -22,6 +23,8 @@ final class ImportModel {
     private(set) var cleanup: [CleanupChecklist.Item] = []
     /// What HealthSync may save to Apple Health, for Settings.
     private(set) var writeAccess = WriteAccess.none
+    /// Goes up each time an Upload reaches Strava, so the Activities list can refresh Strava.
+    private(set) var uploadGeneration = 0
 
     typealias Store = any WorkoutStore & WorkoutWriter
     private let store: Store
@@ -99,7 +102,7 @@ final class ImportModel {
     /// Whether the Services an item needs are connected and usable.
     func canRun(_ item: ImportQueue.Item) -> Bool {
         (item.garminActivity == nil || garmin.activityService() != nil)
-            && (item.stravaActivity == nil || strava.activityService() != nil)
+            && ((item.stravaActivity == nil && !item.isUpload) || strava.activityService() != nil)
     }
 
     /// The Import is waiting because a Service it needs isn't connected: "Garmin" or "Strava".
@@ -109,6 +112,7 @@ final class ImportModel {
     }
 
     private func update(_ state: ImportQueue.State) async {
+        if Self.uploadedCount(state) != Self.uploadedCount(self.state) { uploadGeneration += 1 }
         self.state = state
         // A Merge may have added to the Cleanup Checklist.
         cleanup = await checklist.items
@@ -137,6 +141,10 @@ final class ImportModel {
             break
         }
         await checkGarminConnectSync()
+    }
+
+    private static func uploadedCount(_ state: ImportQueue.State) -> Int {
+        state.items.filter { $0.isUpload && $0.status == .imported }.count
     }
 
     /// Stops the Import and drops what hasn't been imported yet.
@@ -172,12 +180,30 @@ final class ImportModel {
 
     // MARK: - Preview
 
-    /// Lists Garmin Activities in `range` and checks each against Apple Health.
+    /// Lists Garmin Activities in `range` and checks each against Apple Health and, when connected, Strava,
+    /// for the option to upload them there too.
     func buildPreview(range: DateInterval) async throws -> ImportPreview {
         guard let service = garmin.activityService() else { throw GarminError.keyRejected }
         async let garminActivities = service.allActivities(from: range.start, to: range.end)
         async let workouts = workouts(in: range)
-        return ImportPreview(garmin: try await garminActivities, workouts: try await workouts, queued: state.queuedIDs, priority: mergePriority)
+        // Without Strava's list, nothing can be checked, so the option isn't offered.
+        let stravaService = strava.activityService()
+        async let stravaActivities = try? stravaService?.allActivities(from: range.start, to: range.end)
+        var preview = ImportPreview(garmin: try await garminActivities, workouts: try await workouts, queued: state.queuedIDs, priority: mergePriority)
+        if let stravaActivities = await stravaActivities { preview.checkStrava(stravaActivities) }
+        return preview
+    }
+
+    /// Lists HealthSync's Workouts in `range` and checks each against Strava. Garmin's Activities, when
+    /// connected, supply their original files and names.
+    func buildUploadPreview(range: DateInterval) async throws -> StravaUploadPreview {
+        guard let service = strava.activityService() else { throw StravaError.accessRevoked }
+        async let stravaActivities = service.allActivities(from: range.start, to: range.end)
+        async let workouts = workouts(in: range)
+        let garminActivities = (try? await garmin.activityService()?.allActivities(from: range.start, to: range.end)) ?? []
+        let inRange = try await workouts.filter { range.contains($0.start) }
+        return StravaUploadPreview(workouts: inRange, strava: try await stravaActivities, garmin: garminActivities,
+                                   queued: state.queuedUploads)
     }
 
     /// Every Workout in Apple Health over `range`, widened by a day so Activities near the edges still match.
@@ -205,13 +231,47 @@ final class ImportModel {
     }
 
     /// Asks for permission to save Workouts (the first time), then queues the Imports and Merges and starts.
-    func start(_ activities: [GarminActivity], merges: [MergeRequest] = []) async throws {
-        try await enqueue(activities.map(ImportQueue.Item.Action.importGarmin) + merges.map(ImportQueue.Item.Action.merge))
+    /// - Parameter upload: those of `activities` to upload to Strava too, each right after its import.
+    func start(_ activities: [GarminActivity], merges: [MergeRequest] = [], upload: [GarminActivity] = []) async throws {
+        let uploading = Set(upload.map(\.id))
+        let imports = activities.flatMap { activity -> [ImportQueue.Item.Action] in
+            uploading.contains(activity.id) ? [.importGarmin(activity), .uploadStrava(UploadRequest(garmin: activity))] : [.importGarmin(activity)]
+        }
+        try await enqueue(imports + merges.map(ImportQueue.Item.Action.merge))
+    }
+
+    /// Queues Uploads to Strava and starts. Nothing is saved to Apple Health, so no permission is needed.
+    func start(uploads: [UploadRequest]) async {
+        guard let queue else { return }
+        await queue.enqueue(uploads.map(ImportQueue.Item.Action.uploadStrava))
+        state = await queue.state
+        resume()
     }
 
     /// The same for Strava Activities.
     func start(strava activities: [StravaActivity]) async throws {
         try await enqueue(activities.map(ImportQueue.Item.Action.importStrava))
+    }
+
+    /// Queues one Activity's actions from its detail screen (`ActivityTransfers`). Asks for permission to
+    /// save Workouts first when one is saved to Apple Health.
+    func start(actions: [ImportQueue.Item.Action]) async throws {
+        if actions.allSatisfy({ ImportQueue.Item(action: $0).isUpload }) {
+            await start(uploads: actions.compactMap { ImportQueue.Item(action: $0).upload })
+        } else {
+            try await enqueue(actions)
+        }
+    }
+
+    /// Whether these actions are waiting or running.
+    func isQueued(_ actions: [ImportQueue.Item.Action]) -> Bool {
+        let ids = Set(actions.map { ImportQueue.Item(action: $0).id })
+        return !ids.isEmpty && state.pending.contains { ids.contains($0.id) }
+    }
+
+    /// Whether the Services these actions need are connected.
+    func canRun(_ actions: [ImportQueue.Item.Action]) -> Bool {
+        !actions.isEmpty && actions.allSatisfy { canRun(ImportQueue.Item(action: $0)) }
     }
 
     /// Checks again what HealthSync may save, e.g. after the user changed it in iOS Settings.

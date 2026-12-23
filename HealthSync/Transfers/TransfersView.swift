@@ -2,17 +2,20 @@ import Core
 import SwiftUI
 import SyncEngine
 
-/// Imports from Garmin and Strava, their progress and history, plus warnings about the Garmin key,
-/// Strava access and Garmin Connect's own sync.
-/// Uploads, Auto-Sync, duplicates to review and the Cleanup Checklist arrive in later milestones.
+/// Imports from Garmin and Strava, Uploads to Strava, their progress and history, the Cleanup Checklist,
+/// plus warnings about the Garmin key, Strava access and Garmin Connect's own sync.
+/// Auto-Sync arrives in M4 › PR 2.
 struct TransfersView: View {
     @Environment(GarminConnection.self) private var garmin
     @Environment(ImportModel.self) private var imports
     @Environment(StravaConnection.self) private var strava
     @Environment(AppRouter.self) private var router
     @State private var showingKeySheet = false
-    @State private var importing: Service?
+    @State private var importing: TransferAction?
     @State private var path: [UUID] = []
+    #if DEBUG
+    @State private var showedUploadPreview = false
+    #endif
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -49,7 +52,7 @@ struct TransfersView: View {
                 }
                 Section {
                     if garmin.hasKey {
-                        Button("Import from Garmin", systemImage: "arrow.down.circle") { importing = .garmin }
+                        Button(TransferAction.importGarmin.title, systemImage: "arrow.down.circle") { importing = .importGarmin }
                             .disabled(imports.hasPending || garmin.activityService() == nil)
                     } else {
                         Text("Connect Garmin to import your rides into Apple Health with power and cadence.")
@@ -65,10 +68,12 @@ struct TransfersView: View {
                 }
                 Section {
                     if strava.token != nil {
-                        Button("Import from Strava", systemImage: "arrow.down.circle") { importing = .strava }
+                        Button(TransferAction.importStrava.title, systemImage: "arrow.down.circle") { importing = .importStrava }
+                            .disabled(imports.hasPending || strava.activityService() == nil)
+                        Button(TransferAction.uploadStrava.title, systemImage: "arrow.up.circle") { importing = .uploadStrava }
                             .disabled(imports.hasPending || strava.activityService() == nil)
                     } else {
-                        Text("Connect Strava to import rides that are only on Strava into Apple Health.")
+                        Text("Connect Strava to upload your rides there, and to import rides that are only on Strava into Apple Health.")
                             .foregroundStyle(.secondary)
                         Button("Connect Strava", systemImage: "link") { router.openStravaSettings() }
                     }
@@ -76,7 +81,7 @@ struct TransfersView: View {
                     Text("Strava")
                 } footer: {
                     if strava.token != nil && !imports.hasPending {
-                        Text("For rides recorded only on Strava, such as on Zwift. They're rebuilt from Strava's per-second data. Rides also on Garmin or already in Apple Health are skipped.")
+                        Text("Import brings rides recorded only on Strava, such as on Zwift, into Apple Health. Upload sends HealthSync's rides that Strava doesn't have yet.")
                     }
                 }
 
@@ -106,7 +111,7 @@ struct TransfersView: View {
                                 .textCase(nil)
                         }
                     } footer: {
-                        Text("Clearing removes an import from this list. Its workouts stay in Apple Health. Imports without problems are cleared after 90 days.")
+                        Text("Clearing removes a transfer from this list. Its workouts stay in Apple Health and on Strava. Transfers without problems are cleared after 90 days.")
                     }
                 }
             }
@@ -115,12 +120,20 @@ struct TransfersView: View {
                 TransferDetailView(transferID: id)
             }
             .sheet(isPresented: $showingKeySheet) { GarminKeySheet() }
-            .sheet(item: $importing) { ImportSheet(service: $0) }
+            .sheet(item: $importing) { ImportSheet(action: $0) }
             .task { await imports.checkGarminConnectSync() }
             #if DEBUG
             .onAppear {
-                if UserDefaults.standard.bool(forKey: "ShowImportPreview") && imports.state.transfers.isEmpty { importing = .garmin }
-                if UserDefaults.standard.bool(forKey: "ShowStravaImportPreview") && imports.state.transfers.isEmpty { importing = .strava }
+                if UserDefaults.standard.bool(forKey: "ShowImportPreview") && imports.state.transfers.isEmpty { importing = .importGarmin }
+                if UserDefaults.standard.bool(forKey: "ShowStravaImportPreview") && imports.state.transfers.isEmpty { importing = .importStrava }
+                if UserDefaults.standard.bool(forKey: "ShowStravaUploadPreview") && !imports.hasPending && importing == nil { importing = .uploadStrava }
+            }
+            // With `-ShowImportPreview -AutoImport`, the Upload Preview opens once the Import has finished.
+            .onChange(of: imports.hasPending) { _, pending in
+                if !pending && !showedUploadPreview && UserDefaults.standard.bool(forKey: "ShowStravaUploadPreview") {
+                    showedUploadPreview = true
+                    importing = .uploadStrava
+                }
             }
             .onChange(of: imports.state.history.first?.id) { _, id in
                 if UserDefaults.standard.bool(forKey: "OpenLatestTransfer"), let id { path = [id] }
@@ -146,7 +159,7 @@ private struct TransferRow: View {
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                 if transfer.hasFailures {
-                    Text("\(transfer.failed.count) couldn't be imported")
+                    Text("\(transfer.failed.count) couldn't be \(transfer.failed.allSatisfy(\.isUpload) ? "uploaded" : transfer.failed.contains(where: \.isUpload) ? "finished" : "imported")")
                         .font(.subheadline)
                         .foregroundStyle(.orange)
                 }
@@ -155,21 +168,27 @@ private struct TransferRow: View {
         .padding(.vertical, 2)
     }
 
-    /// "Garmin → Apple Health", "Garmin and Strava → Apple Health", or "Merged in Apple Health" when
-    /// every item merged Apple Health's own copies.
+    /// "Garmin → Apple Health", "Garmin and Strava → Apple Health", "Garmin → Apple Health and Strava",
+    /// "Apple Health → Strava", or "Merged in Apple Health" when every item merged Apple Health's own copies.
     private var title: String {
-        let services = Service.allCases.filter { service in transfer.items.contains { $0.service == service } }
-        guard !services.isEmpty else { return "Merged in Apple Health" }
-        return "\(services.map(\.displayName).formatted(.list(type: .and))) → Apple Health"
+        let intoHealth = transfer.items.filter { !$0.isUpload }
+        guard !intoHealth.isEmpty else { return "Apple Health → Strava" }
+        let services = Service.allCases.filter { service in intoHealth.contains { $0.service == service } }
+        let destination = transfer.items.contains(where: \.isUpload) ? "Apple Health and Strava" : "Apple Health"
+        guard !services.isEmpty else { return "Merged in \(destination)" }
+        return "\(services.map(\.displayName).formatted(.list(type: .and))) → \(destination)"
     }
 
-    /// "2 imported · 1 merged · Dec 22 at 11:18 AM".
+    /// "2 imported · 1 merged · 2 uploaded · Dec 22 at 11:18 AM".
     private var summary: String {
         let merged = transfer.imported.filter(\.isMerge).count
-        let imported = transfer.imported.count - merged
+        let uploaded = transfer.imported.filter(\.isUpload).count
+        let imported = transfer.imported.count - merged - uploaded
+        let onlyUploads = transfer.items.allSatisfy(\.isUpload)
         var parts: [String] = []
-        if imported > 0 || merged == 0 { parts.append("\(imported) imported") }
+        if imported > 0 || (merged == 0 && !onlyUploads) { parts.append("\(imported) imported") }
         if merged > 0 { parts.append("\(merged) merged") }
+        if uploaded > 0 || onlyUploads { parts.append("\(uploaded) uploaded") }
         parts.append(transfer.created.formatted(date: .abbreviated, time: .shortened))
         return parts.joined(separator: " · ")
     }
@@ -208,7 +227,7 @@ private struct ImportProgress: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("\(imports.state.running.flatMap(\.items).allSatisfy(\.isMerge) ? "Merging" : "Importing") \(imports.finishedCount) of \(imports.total)")
+            Text("\(verb) \(imports.finishedCount) of \(imports.total)")
                 .font(.headline)
             ProgressView(value: Double(imports.finishedCount), total: Double(max(imports.total, 1)))
             if let pause = imports.pause {
@@ -225,22 +244,35 @@ private struct ImportProgress: View {
                     .foregroundStyle(.secondary)
             }
             HStack {
-                if let pause = imports.pause, pause != .keyRejected, pause != .stravaRevoked {
+                if let pause = imports.pause, ![.keyRejected, .stravaRevoked, .stravaUploadNotAllowed].contains(pause) {
                     Button("Try Again") { imports.resume() }
                         .buttonStyle(.glass)
                 }
-                Button("Stop Import", role: .destructive) { confirmingCancel = true }
+                Button(stopTitle, role: .destructive) { confirmingCancel = true }
                     .buttonStyle(.glass)
             }
         }
         .padding(.vertical, 4)
         .buttonBorderShape(.capsule)
-        .confirmationDialog("Stop importing?", isPresented: $confirmingCancel, titleVisibility: .visible) {
-            Button("Stop Import", role: .destructive) { Task { await imports.cancel() } }
+        .confirmationDialog("\(stopTitle)?", isPresented: $confirmingCancel, titleVisibility: .visible) {
+            Button(stopTitle, role: .destructive) { Task { await imports.cancel() } }
         } message: {
-            Text("Activities already imported stay in Apple Health. The rest won't be imported.")
+            Text(onlyUploads ? "Rides already uploaded stay on Strava. The rest won't be uploaded."
+                 : "Activities already imported stay in Apple Health, and uploaded ones on Strava. The rest won't be transferred.")
         }
     }
+
+    private var running: [ImportQueue.Item] { imports.state.running.flatMap(\.items) }
+    private var onlyUploads: Bool { running.allSatisfy(\.isUpload) }
+
+    /// "Importing", "Merging" or "Uploading" when every item is one kind; "Importing" otherwise.
+    private var verb: String {
+        if onlyUploads { return "Uploading" }
+        if running.allSatisfy(\.isMerge) { return "Merging" }
+        return "Importing"
+    }
+
+    private var stopTitle: String { onlyUploads ? "Stop Upload" : "Stop Import" }
 }
 
 /// Shown when Garmin Connect saved a Workout to Apple Health after HealthSync started importing.

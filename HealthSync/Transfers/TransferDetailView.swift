@@ -2,7 +2,7 @@ import Core
 import SwiftUI
 import SyncEngine
 
-/// The rides in one Import: which were saved to Apple Health, and why any couldn't be.
+/// The rides in one Transfer: which were saved to Apple Health or uploaded to Strava, and why any couldn't be.
 struct TransferDetailView: View {
     let transferID: UUID
     @Environment(ImportModel.self) private var imports
@@ -42,7 +42,7 @@ struct TransferDetailView: View {
                         }
                     } header: {
                         HStack {
-                            Text("Couldn't Import")
+                            Text(failed.allSatisfy(\.isUpload) ? "Couldn't Upload" : failed.contains(where: \.isUpload) ? "Couldn't Finish" : "Couldn't Import")
                             Spacer()
                             if failed.count > 1 {
                                 Button("Try All Again") { Task { await imports.retry(transfer) } }
@@ -53,6 +53,16 @@ struct TransferDetailView: View {
                         }
                     }
                 }
+                let uploaded = transfer.imported.filter(\.isUpload)
+                if !uploaded.isEmpty {
+                    Section {
+                        ForEach(uploaded) { item in
+                            UploadedRow(item: item, units: activities.units)
+                        }
+                    } header: {
+                        Text("Uploaded to Strava")
+                    }
+                }
                 let merged = transfer.imported.filter(\.isMerge)
                 if !merged.isEmpty {
                     Section("Merged in Apple Health") {
@@ -61,7 +71,7 @@ struct TransferDetailView: View {
                         }
                     }
                 }
-                let imported = transfer.imported.filter { !$0.isMerge }
+                let imported = transfer.imported.filter { !$0.isMerge && !$0.isUpload }
                 if !imported.isEmpty {
                     Section("Imported to Apple Health") {
                         ForEach(imported) { item in
@@ -78,7 +88,7 @@ struct TransferDetailView: View {
                             }
                         }
                     } footer: {
-                        Text("Workouts already imported stay in Apple Health.")
+                        Text("Workouts already imported stay in Apple Health, and uploaded ones on Strava.")
                     }
                 }
             } else {
@@ -87,5 +97,40 @@ struct TransferDetailView: View {
         }
         .navigationTitle(transfer.map { $0.created.formatted(date: .abbreviated, time: .shortened) } ?? "Import")
         .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+/// An uploaded ride, opening its Strava Activity.
+private struct UploadedRow: View {
+    let item: ImportQueue.Item
+    let units: UnitPreferences
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        if let id = item.stravaActivityID, let url = URL(string: "https://www.strava.com/activities/\(id)") {
+            Button { openURL(url) } label: {
+                HStack {
+                    content
+                    Spacer()
+                    Image(systemName: "arrow.up.forward.square")
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .tint(.primary)
+            .accessibilityHint("Opens it on Strava")
+        } else {
+            content
+        }
+    }
+
+    private var content: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            SummaryRow(title: item.title, summary: item.summary, units: units)
+            if item.wasOnStrava == true {
+                Text("Strava already had this ride, so no copy was made")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
     }
 }

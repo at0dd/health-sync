@@ -52,6 +52,8 @@ public struct ImportPreview: Sendable, Hashable {
     /// Whether Apple Health returned any Workout saved by another app over the range. When it didn't,
     /// HealthSync may not be allowed to read them, and rides already in Apple Health would look new.
     public var seesOtherAppsWorkouts = false
+    /// New Activities Strava already has, by Garmin activity ID; `nil` until Strava is checked.
+    public var onStrava: Set<Int64>?
 
     public init(new: [GarminActivity] = [], duplicates: [Duplicate] = [], skipped: [Skipped] = []) {
         self.new = new

@@ -27,9 +27,9 @@ let package = Package(
         .target(name: "GarminClient", dependencies: ["Core", "APISupport"]),
         // Strava API: OAuth with the user's own API app, token refresh and requests.
         .target(name: "StravaClient", dependencies: ["Core", "APISupport"]),
-        // Reading (and, for generated data, writing) FIT activity files.
+        // Reading FIT activity files, and writing them for Uploads and generated data.
         .target(name: "FITCodec", dependencies: ["Core", .product(name: "FITSwiftSDK", package: "fit-swift-sdk")]),
-        // Imports: the queue, Staging and writing to Apple Health.
+        // Imports and Uploads: the queue, Staging, writing to Apple Health and uploading to Strava.
         .target(name: "SyncEngine", dependencies: ["Core", "FITCodec", "GarminClient", "HealthStore", "StravaClient"]),
         .testTarget(name: "CoreTests", dependencies: ["Core"]),
         .testTarget(name: "FITCodecTests", dependencies: ["FITCodec"]),

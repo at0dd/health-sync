@@ -41,6 +41,8 @@ struct RootView: View {
                 async let importing: Void = imports.servicesChanged()
                 _ = await (list, importing)
             }
+            // Shows the Strava copies of uploaded rides.
+            .onChange(of: imports.uploadGeneration) { Task { await model.refreshStrava() } }
             // Imports run while the app is open; pick up where they stopped when it comes back.
             .task { await imports.observeHealthChanges() }
             // Notices at launch if the athlete revoked HealthSync's access on Strava's website.

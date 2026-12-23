@@ -9,8 +9,24 @@ import StravaClient
 /// copies of most sample rides, as if Garmin Connect uploaded them to Strava, plus a Strava-only
 /// virtual ride. Streams come from the same generated Measurements. No real data is involved.
 struct SampleStravaService: StravaActivityService {
-    let activities: [StravaActivity]
+    let sampleActivities: [StravaActivity]
     let recordings: [Int64: StravaRecording]
+    /// Rides "uploaded" this session, so they show as on Strava afterwards.
+    private let uploads = Uploads()
+
+    init(activities: [StravaActivity], recordings: [Int64: StravaRecording]) {
+        sampleActivities = activities
+        self.recordings = recordings
+    }
+
+    var activities: [StravaActivity] { (sampleActivities + uploads.activities).sorted { $0.start > $1.start } }
+
+    private final class Uploads: @unchecked Sendable {
+        private let lock = NSLock()
+        private var list: [StravaActivity] = []
+        var activities: [StravaActivity] { lock.withLock { list } }
+        func add(_ activity: StravaActivity) { lock.withLock { list.append(activity) } }
+    }
 
     /// Copies every sample ride except the second newest (so one ride shows without Strava),
     /// and adds a Strava-only virtual ride the day before the newest workout.
@@ -57,6 +73,22 @@ struct SampleStravaService: StravaActivityService {
     func activities(after: Date, before: Date, page: Int, perPage: Int) async throws -> [StravaActivity] {
         try await Task.sleep(for: .milliseconds(300))
         return Array(activities.filter { $0.start > after && $0.start < before }.dropFirst((page - 1) * perPage).prefix(perPage))
+    }
+
+    /// Pretends Strava took the file; it's "processed" on the first check.
+    func upload(_ upload: StravaUpload) async throws -> StravaUploadStatus {
+        try await Task.sleep(for: .milliseconds(600))
+        let id = Int64.random(in: 1...1_000_000)
+        let dates = (try? FITActivity(fitData: upload.fitData))?.measurements.flatMap { $0.samples.map(\.date) } ?? []
+        if let start = dates.min(), let end = dates.max() {
+            uploads.add(StravaActivity(id: 31_000_000_000 + id, name: upload.name ?? "Afternoon Ride", sportType: upload.isTrainer ? "VirtualRide" : "Ride",
+                                       start: start, duration: end.timeIntervalSince(start)))
+        }
+        return StravaUploadStatus(id: id, state: .processing)
+    }
+
+    func uploadStatus(id: Int64) async throws -> StravaUploadStatus {
+        StravaUploadStatus(id: id, state: .ready(activityID: 31_000_000_000 + id))
     }
 
     func recording(of activity: StravaActivity) async throws -> StravaRecording {

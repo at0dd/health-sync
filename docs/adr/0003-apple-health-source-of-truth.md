@@ -4,5 +4,5 @@ Workout data lives long-term only in Apple Health. HealthSync's own data (links 
 
 ## Consequences
 
-- Uploads to Strava are FIT files built from the Apple Health Workout, not Garmin's original file. Strava therefore matches Apple Health, including merged data.
+- A merged Workout is uploaded to Strava as a FIT file built from the Apple Health Workout, so Strava matches Apple Health's merged data. A Workout imported from Garmin alone is uploaded as Garmin's original FIT file instead (changed 2026-12-22): it holds the same data and more, so Strava still matches what Apple Health has.
 - Apps can't edit or delete Workouts saved by other apps, so replaced Workouts go on a Cleanup Checklist for the user to delete by hand.
