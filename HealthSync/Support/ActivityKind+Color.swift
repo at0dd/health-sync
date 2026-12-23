@@ -11,6 +11,7 @@ extension ActivityKind {
         case .hiking: .brown
         case .swimming: .cyan
         case .rowing: .blue
+        case .paddling: .teal
         case .strength: .pink
         case .other: .indigo
         }

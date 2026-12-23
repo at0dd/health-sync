@@ -80,6 +80,12 @@ import Testing
         #expect(ActivityKind(garminTypeKey: "treadmill_running") == .running)
         #expect(ActivityKind(garminTypeKey: "strength_training") == .strength)
         #expect(ActivityKind(garminTypeKey: "yoga") == .other)
+        #expect(ActivityKind(garminTypeKey: "stand_up_paddleboarding") == .paddling)
+        #expect(ActivityKind(garminTypeKey: "kayaking_v2") == .paddling)
+        #expect(ActivityKind(garminTypeKey: "indoor_rowing") == .rowing)
+        // Strava's paddling types match Apple Health's Paddle Sports, so their copies group together.
+        #expect(ActivityKind(stravaSportType: "StandUpPaddling") == .paddling)
+        #expect(ActivityKind(stravaSportType: "Kayaking") == .paddling)
         let indoor = garmin(9, 0, 30, type: "indoor_cycling")
         #expect(indoor.isIndoor && indoor.isImportable && indoor.typeName == "Indoor Cycling")
         #expect(garmin(9, 0, 30, type: "road_biking").typeName == "Road Cycling")
