@@ -62,6 +62,15 @@ public struct Activity: Sendable, Hashable, Identifiable {
     public var id: String { records.map(\.id).min()! }
     public var primary: ActivityRecord { records[0] }
     public var summary: WorkoutSummary { primary.summary }
+
+    /// Whether a Service has a copy: a Workout for Apple Health, an Activity for Garmin or Strava.
+    public func has(_ service: Service) -> Bool {
+        switch service {
+        case .appleHealth: !workouts.isEmpty
+        case .garmin: !garminActivities.isEmpty
+        case .strava: !stravaActivities.isEmpty
+        }
+    }
     public var start: Date { records.map(\.summary.start).min()! }
 
     /// The Garmin or Strava name when there is one ("Morning Ride"), otherwise the type ("Indoor Cycling").

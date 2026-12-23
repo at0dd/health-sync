@@ -132,16 +132,10 @@ final class ActivitiesModel {
         do {
             async let units = store.unitPreferences()
             async let sources = store.sourceApps()
-            if let healthFilter {
-                let page = try await store.workouts(matching: healthFilter, before: nil, limit: Self.pageSize)
-                workouts = page.workouts
-                nextCursor = page.nextCursor
-                healthHasMore = page.nextCursor != nil
-            } else {
-                workouts = []
-                nextCursor = nil
-                healthHasMore = false
-            }
+            let page = try await store.workouts(matching: loadFilter, before: nil, limit: Self.pageSize)
+            workouts = page.workouts
+            nextCursor = page.nextCursor
+            healthHasMore = page.nextCursor != nil
             self.units = try await units
             sourceApps = try await sources
             errorMessage = nil
@@ -172,9 +166,9 @@ final class ActivitiesModel {
     }
 
     private func loadMoreHealth() async {
-        guard let healthFilter, let cursor = nextCursor else { return }
+        guard let cursor = nextCursor else { return }
         do {
-            let page = try await store.workouts(matching: healthFilter, before: cursor, limit: Self.pageSize)
+            let page = try await store.workouts(matching: loadFilter, before: cursor, limit: Self.pageSize)
             let known = Set(workouts.map(\.id))
             workouts += page.workouts.filter { !known.contains($0.id) }
             nextCursor = page.nextCursor
@@ -361,28 +355,26 @@ final class ActivitiesModel {
         return activities.first { $0.records.contains { ids.contains($0.id) } } ?? activity
     }
 
-    /// The Source filter can include Garmin and Strava themselves alongside Apple Health's Source Apps.
-    private func includes(_ service: SourceApp) -> Bool {
-        filter.sourceBundleIdentifiers.isEmpty || filter.sourceBundleIdentifiers.contains(service.bundleIdentifier)
+    /// What every Service's records are loaded with: the filter without its Sources. The Source filter
+    /// picks whole Activities afterwards, so a row filtered to Garmin still shows its Apple Health and
+    /// Strava copies.
+    private var loadFilter: WorkoutFilter {
+        var loadFilter = filter
+        loadFilter.sourceBundleIdentifiers = []
+        loadFilter.missingFrom = []
+        return loadFilter
     }
 
-    private var includesGarmin: Bool { includes(.garmin) }
-    private var includesStrava: Bool { includes(.strava) }
-
-    /// The filter to send to Apple Health, or `nil` when only Garmin or Strava is selected.
-    private var healthFilter: WorkoutFilter? {
-        var healthFilter = filter
-        healthFilter.sourceBundleIdentifiers.subtract([SourceApp.garmin.bundleIdentifier, SourceApp.strava.bundleIdentifier])
-        if !filter.sourceBundleIdentifiers.isEmpty && healthFilter.sourceBundleIdentifiers.isEmpty { return nil }
-        return healthFilter
-    }
+    /// Whether the filter picks whole Activities (Sources or missing copies), which can leave few rows in
+    /// what's loaded so far.
+    var isFilteringActivities: Bool { !filter.sourceBundleIdentifiers.isEmpty || !filter.missingFrom.isEmpty }
 
     private var garminCanLoadOlder: Bool {
-        includesGarmin && garminService != nil && garminSnapshot.coveredFrom != nil && !garminSnapshot.reachedEnd
+        garminService != nil && garminSnapshot.coveredFrom != nil && !garminSnapshot.reachedEnd
     }
 
     private var stravaCanLoadOlder: Bool {
-        includesStrava && stravaService != nil && stravaSnapshot.coveredFrom != nil && !stravaSnapshot.reachedEnd
+        stravaService != nil && stravaSnapshot.coveredFrom != nil && !stravaSnapshot.reachedEnd
     }
 
     /// Rows older than this aren't shown yet, because older Workouts haven't been loaded.
@@ -396,12 +388,12 @@ final class ActivitiesModel {
     /// Activity never appears as a lone row just because its Workout in Apple Health is on a page not yet loaded.
     private func rebuild() {
         let boundary = [healthBoundary, garminBoundary, stravaBoundary].compactMap { $0 }.max() ?? .distantPast
-        let garminActivities = includesGarmin ? garminSnapshot.activities.filter { filter.matches($0.summary) } : []
-        let stravaActivities = includesStrava ? stravaSnapshot.activities.filter { filter.matches($0.summary) } : []
+        let garminActivities = garminSnapshot.activities.filter { loadFilter.matches($0.summary) }
+        let stravaActivities = stravaSnapshot.activities.filter { loadFilter.matches($0.summary) }
         let records = workouts.filter { $0.start >= boundary }.map(ActivityRecord.workout)
             + garminActivities.filter { $0.start >= boundary }.map(ActivityRecord.garmin)
             + stravaActivities.filter { $0.start >= boundary }.map(ActivityRecord.strava)
-        activities = DuplicateGroups.activities(from: records).filter { $0.matches(search: searchText) }
+        activities = DuplicateGroups.activities(from: records).filter { $0.matches(search: searchText) && filter.matches($0) }
     }
 }
 

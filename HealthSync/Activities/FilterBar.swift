@@ -1,7 +1,8 @@
 import Core
 import SwiftUI
 
-/// Filter chips above the Activities list: activity type, source (Garmin or an Apple Health Source App) and date range.
+/// Filter chips above the Activities list: activity type, source (Garmin or an Apple Health Source App),
+/// missing copies and date range.
 struct FilterBar: View {
     @Environment(ActivitiesModel.self) private var model
 
@@ -12,6 +13,7 @@ struct FilterBar: View {
                 HStack(spacing: 8) {
                     kindMenu
                     sourceMenu
+                    missingMenu
                     DateRangeMenu(range: $model.filter.dateRange)
                     if model.filter.isActive {
                         Button("Clear", systemImage: "xmark") { model.filter = .all }
@@ -64,6 +66,20 @@ struct FilterBar: View {
         }
         .menuActionDismissBehavior(.disabled)
         .chipStyle(active: !model.filter.sourceBundleIdentifiers.isEmpty)
+    }
+
+    /// Activities not yet in Apple Health or on Strava, e.g. to save or upload them.
+    private var missingMenu: some View {
+        Menu {
+            Toggle("Not in Apple Health", systemImage: "heart.slash", isOn: membership(of: Service.appleHealth, in: \.missingFrom))
+            if model.showsStrava {
+                Toggle("Not on Strava", systemImage: "arrow.up.circle", isOn: membership(of: Service.strava, in: \.missingFrom))
+            }
+        } label: {
+            chipLabel("Missing")
+        }
+        .menuActionDismissBehavior(.disabled)
+        .chipStyle(active: !model.filter.missingFrom.isEmpty)
     }
 
     private func membership<Value: Hashable>(of value: Value, in keyPath: WritableKeyPath<WorkoutFilter, Set<Value>>) -> Binding<Bool> {
