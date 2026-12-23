@@ -10,7 +10,8 @@ enum ActivityTypeMapping {
         .walking: [.walking],
         .hiking: [.hiking],
         .swimming: [.swimming, .swimBikeRun],
-        .rowing: [.rowing, .paddleSports],
+        .rowing: [.rowing],
+        .paddling: [.paddleSports],
         .strength: [.traditionalStrengthTraining, .functionalStrengthTraining, .coreTraining],
     ]
 

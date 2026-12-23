@@ -7,6 +7,8 @@ public enum ActivityKind: String, CaseIterable, Codable, Sendable, Hashable {
     case hiking
     case swimming
     case rowing
+    /// Stand-up paddleboarding, kayaking and canoeing: Apple Health's Paddle Sports.
+    case paddling
     case strength
     case other
 
@@ -18,6 +20,7 @@ public enum ActivityKind: String, CaseIterable, Codable, Sendable, Hashable {
         case .hiking: "Hiking"
         case .swimming: "Swimming"
         case .rowing: "Rowing"
+        case .paddling: "Paddling"
         case .strength: "Strength"
         case .other: "Other"
         }
@@ -32,6 +35,7 @@ public enum ActivityKind: String, CaseIterable, Codable, Sendable, Hashable {
         case .hiking: "figure.hiking"
         case .swimming: "figure.pool.swim"
         case .rowing: "figure.rower"
+        case .paddling: "oar.2.crossed"
         case .strength: "figure.strengthtraining.traditional"
         case .other: "figure.mixed.cardio"
         }

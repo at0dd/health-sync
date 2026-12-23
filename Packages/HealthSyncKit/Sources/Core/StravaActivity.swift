@@ -98,6 +98,8 @@ extension ActivityKind {
             self = .swimming
         case "Rowing", "VirtualRow":
             self = .rowing
+        case "StandUpPaddling", "Kayaking", "Canoeing":
+            self = .paddling
         case "WeightTraining":
             self = .strength
         default:

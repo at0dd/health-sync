@@ -30,6 +30,14 @@ import Testing
         #expect(!DuplicateGroups.isSameActivity(workout(0, 60, kind: .cycling), workout(0, 60, kind: .running)))
     }
 
+    @Test func otherMatchesAnyKindOnlyAsANearIdenticalCopy() {
+        // Strava's "Workout" copy of a paddle from Apple Health: same times, no type.
+        #expect(DuplicateGroups.isSameActivity(workout(0, 60, kind: .paddling), workout(0.5, 60, kind: .other)))
+        // Overlapping, but not the same session.
+        #expect(!DuplicateGroups.isSameActivity(workout(0, 60, kind: .cycling), workout(1, 20, kind: .other)))
+        #expect(!DuplicateGroups.isSameActivity(workout(0, 60, kind: .cycling), workout(5, 60, kind: .other)))
+    }
+
     @Test func groupsAcrossServicesNewestFirst() {
         let ride = workout(0, 60)
         let watchCopy = workout(1, 58)
@@ -80,6 +88,12 @@ import Testing
         #expect(ActivityKind(garminTypeKey: "treadmill_running") == .running)
         #expect(ActivityKind(garminTypeKey: "strength_training") == .strength)
         #expect(ActivityKind(garminTypeKey: "yoga") == .other)
+        #expect(ActivityKind(garminTypeKey: "stand_up_paddleboarding") == .paddling)
+        #expect(ActivityKind(garminTypeKey: "kayaking_v2") == .paddling)
+        #expect(ActivityKind(garminTypeKey: "indoor_rowing") == .rowing)
+        // Strava's paddling types match Apple Health's Paddle Sports, so their copies group together.
+        #expect(ActivityKind(stravaSportType: "StandUpPaddling") == .paddling)
+        #expect(ActivityKind(stravaSportType: "Kayaking") == .paddling)
         let indoor = garmin(9, 0, 30, type: "indoor_cycling")
         #expect(indoor.isIndoor && indoor.isImportable && indoor.typeName == "Indoor Cycling")
         #expect(garmin(9, 0, 30, type: "road_biking").typeName == "Road Cycling")

@@ -99,6 +99,8 @@ extension ActivityKind {
             self = .swimming
         } else if key.contains("rowing") {
             self = .rowing
+        } else if ["paddl", "kayak", "canoe"].contains(where: key.contains) {
+            self = .paddling
         } else if key.contains("strength") {
             self = .strength
         } else {

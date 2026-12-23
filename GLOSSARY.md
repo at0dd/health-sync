@@ -40,7 +40,7 @@ An Activity's headline figures (date, type, duration, distance, name) without it
 ### Combining copies
 
 **Duplicate Group**:
-Records from one or more Services that are judged to be the same Activity: the same broad activity type, with at least 50% time overlap or starts within 2 minutes.
+Records from one or more Services that are judged to be the same Activity: the same broad activity type, with at least 50% time overlap or starts within 2 minutes. A record of unknown type (Other, such as Strava's "Workout") matches any type, but only as a near-identical copy: starts within 2 minutes and 90% of the longer record overlapping.
 _Avoid_: Match, conflict
 
 **Merge**:
