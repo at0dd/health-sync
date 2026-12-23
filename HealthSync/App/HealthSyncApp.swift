@@ -70,6 +70,11 @@ struct HealthSyncApp: App {
            let app = [SourceApp.garmin, .strava].first(where: { $0.name == source }) {
             activities.filter.sourceBundleIdentifiers = [app.bundleIdentifier]
         }
+        // `-FilterMissing Strava` (or "Apple Health") starts it filtered to Activities missing there.
+        if let missing = UserDefaults.standard.string(forKey: "FilterMissing"),
+           let service = Service.allCases.first(where: { $0.displayName == missing }) {
+            activities.filter.missingFrom = [service]
+        }
         // `-ShowImportPreview YES` opens Transfers › Import from Garmin › Preview (last 30 days);
         // add `-AutoImport YES` to start the Import too.
         if UserDefaults.standard.bool(forKey: "ShowImportPreview") || UserDefaults.standard.bool(forKey: "OpenTransfers") {

@@ -361,11 +361,13 @@ final class ActivitiesModel {
     private var loadFilter: WorkoutFilter {
         var loadFilter = filter
         loadFilter.sourceBundleIdentifiers = []
+        loadFilter.missingFrom = []
         return loadFilter
     }
 
-    /// Whether the user chose Sources, which can leave few rows in what's loaded so far.
-    var isFilteringSources: Bool { !filter.sourceBundleIdentifiers.isEmpty }
+    /// Whether the filter picks whole Activities (Sources or missing copies), which can leave few rows in
+    /// what's loaded so far.
+    var isFilteringActivities: Bool { !filter.sourceBundleIdentifiers.isEmpty || !filter.missingFrom.isEmpty }
 
     private var garminCanLoadOlder: Bool {
         garminService != nil && garminSnapshot.coveredFrom != nil && !garminSnapshot.reachedEnd
@@ -391,11 +393,7 @@ final class ActivitiesModel {
         let records = workouts.filter { $0.start >= boundary }.map(ActivityRecord.workout)
             + garminActivities.filter { $0.start >= boundary }.map(ActivityRecord.garmin)
             + stravaActivities.filter { $0.start >= boundary }.map(ActivityRecord.strava)
-        let sources = filter.sourceBundleIdentifiers
-        activities = DuplicateGroups.activities(from: records).filter { activity in
-            activity.matches(search: searchText)
-                && (sources.isEmpty || activity.records.contains { sources.contains($0.summary.source.bundleIdentifier) })
-        }
+        activities = DuplicateGroups.activities(from: records).filter { $0.matches(search: searchText) && filter.matches($0) }
     }
 }
 

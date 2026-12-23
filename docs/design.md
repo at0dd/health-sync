@@ -93,7 +93,7 @@ Three tabs in a Liquid Glass tab bar:
 
 - **Activities:**
   - A combined list with one row per Activity. Each row shows a route thumbnail (or a type icon for indoor activities) and an icon for each Service.
-  - Filter chips for Service, Source App, activity type, sync status (missing from Health or Strava, possible duplicate, merged) and date range. Name search arrives in M2. The Source filter picks whole Activities: one that has a record from a chosen Source shows with all its records, so filtering to Garmin still shows which rides are in Apple Health and on Strava.
+  - Filter chips for Service, Source App, activity type, sync status (missing from Health or Strava, possible duplicate, merged) and date range. Name search arrives in M2. The Source filter picks whole Activities: one that has a record from a chosen Source shows with all its records, so filtering to Garmin still shows which rides are in Apple Health and on Strava. A **Missing** chip keeps Activities **Not in Apple Health** or **Not on Strava**.
   - **Detail screen:** summary, route map, and charts you can drag across for each Measurement present.
 - **Transfers:** Auto-Sync status and last run, the three Import and Upload actions, the queue, Duplicate Groups waiting for review, and the Cleanup Checklist. Buttons say what they do, e.g. **Import to Apple Health**, never just "Sync".
 - **Settings:** connections (Apple Health; Garmin key and its expiry date; Strava), Auto-Sync options, the Garmin-signal setting and Merge Priority.
