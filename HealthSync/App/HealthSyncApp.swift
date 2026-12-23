@@ -1,3 +1,4 @@
+import Core
 import APISupport
 import GarminClient
 import HealthStore
@@ -35,10 +36,11 @@ struct HealthSyncApp: App {
         }
         _garmin = State(initialValue: garmin)
         _strava = State(initialValue: strava)
-        _model = State(initialValue: ActivitiesModel(
+        let activities = ActivitiesModel(
             store: store, garmin: garmin, garminIndexURL: isSample ? nil : GarminSummaryIndex.defaultFileURL,
             strava: strava, stravaIndexURL: isSample ? nil : StravaSummaryIndex.defaultFileURL
-        ))
+        )
+        _model = State(initialValue: activities)
         let imports = ImportModel(
             store: store, garmin: garmin, strava: strava,
             staging: isSample ? Staging(directory: URL.temporaryDirectory.appending(path: "SampleStaging")) : .default,
@@ -63,6 +65,11 @@ struct HealthSyncApp: App {
         // `-OpenAutoSyncSettings YES` opens Settings › Auto-Sync.
         if UserDefaults.standard.bool(forKey: "OpenAutoSyncSettings") { router.openAutoSyncSettings() }
         autoSync.applyLaunchArguments()
+        // `-FilterSource Garmin` (or Strava) starts the Activities list filtered to that Source.
+        if let source = UserDefaults.standard.string(forKey: "FilterSource"),
+           let app = [SourceApp.garmin, .strava].first(where: { $0.name == source }) {
+            activities.filter.sourceBundleIdentifiers = [app.bundleIdentifier]
+        }
         // `-ShowImportPreview YES` opens Transfers › Import from Garmin › Preview (last 30 days);
         // add `-AutoImport YES` to start the Import too.
         if UserDefaults.standard.bool(forKey: "ShowImportPreview") || UserDefaults.standard.bool(forKey: "OpenTransfers") {

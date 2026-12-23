@@ -41,9 +41,9 @@ struct ActivitiesView: View {
                             MonthHeader(month: group.month, count: isComplete ? group.items.count : nil)
                         }
                     }
-                    if model.activities.isEmpty, model.hasMore, !model.searchText.isEmpty {
-                        // A search only covers what's loaded; offer to look further back.
-                        Button("Search Older Activities") { Task { await model.loadMore() } }
+                    if model.activities.isEmpty, model.hasMore, !model.searchText.isEmpty || model.isFilteringSources {
+                        // A search or Source filter only covers what's loaded; offer to look further back.
+                        Button(model.searchText.isEmpty ? "Show Older Activities" : "Search Older Activities") { Task { await model.loadMore() } }
                     }
                 } else {
                     PlaceholderRows()
@@ -90,7 +90,7 @@ struct ActivitiesView: View {
     @ViewBuilder private var emptyState: some View {
         if let message = model.errorMessage, model.activities.isEmpty {
             ContentUnavailableView("Couldn't Load Workouts", systemImage: "exclamationmark.triangle", description: Text(message))
-        } else if model.hasLoaded && model.activities.isEmpty && !model.isLoading && !(model.hasMore && !model.searchText.isEmpty) {
+        } else if model.hasLoaded && model.activities.isEmpty && !model.isLoading && !(model.hasMore && (!model.searchText.isEmpty || model.isFilteringSources)) {
             if !model.searchText.isEmpty {
                 ContentUnavailableView.search(text: model.searchText)
             } else if model.filter.isActive {
