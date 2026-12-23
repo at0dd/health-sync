@@ -47,8 +47,9 @@ struct RootView: View {
             }
             // Auto-Sync runs once the queue is ready at launch, and again after the key or Strava changes.
             .onChange(of: imports.servicesGeneration) { Task { await autoSync.syncIfDue() } }
-            // Shows the Strava copies of uploaded rides.
-            .onChange(of: imports.uploadGeneration) { Task { await model.refreshStrava() } }
+            // Shows the Strava copies of uploaded rides: their days, which a Refresh skips when they're older
+            // than Strava's newest Activity.
+            .onChange(of: imports.uploadGeneration) { Task { await model.refreshStrava(days: imports.lastUploadedDays) } }
             // Imports run while the app is open; pick up where they stopped when it comes back.
             .task { await imports.observeHealthChanges() }
             // Notices at launch if the athlete revoked HealthSync's access on Strava's website.

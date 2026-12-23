@@ -59,6 +59,11 @@ struct ActivityDetailView: View {
             }
             .padding()
         }
+        // Pull to refresh: this ride's day again from Garmin, Strava and Apple Health, then any record that's new or failed.
+        .refreshable {
+            await model.refresh(days: [current.summary.start])
+            attempt += 1
+        }
         .navigationTitle(current.name)
         .navigationBarTitleDisplayMode(.inline)
         .task(id: "\(records.map(\.id))-\(attempt)") { await loadRecords() }
@@ -163,7 +168,10 @@ struct ActivityDetailView: View {
                     .accessibilityValue(isShown ? "Shown" : "Hidden")
                 }
                 ForEach(missingCopies, id: \.service) { missing in
-                    MissingCopyChip(service: missing.service, isQueued: imports.isQueued(missing.actions),
+                    // A Garmin-only ride's Strava chip saves to Apple Health first; it only shows "Uploading…"
+                    // once the upload itself is waiting, not while a save the user asked for is.
+                    let goal = missing.service == .strava ? missing.actions.filter { ImportQueue.Item(action: $0).isUpload } : missing.actions
+                    MissingCopyChip(service: missing.service, isQueued: imports.isQueued(goal),
                                     message: confirmMessage(missing.service)) {
                         start(missing.actions)
                     }

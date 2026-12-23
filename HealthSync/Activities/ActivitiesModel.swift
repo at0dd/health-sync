@@ -219,6 +219,25 @@ final class ActivitiesModel {
         await runGarmin { try await garminIndex.refresh() }
     }
 
+    /// Fetches the days of `dates` again from Garmin and Strava and reloads Apple Health: pull to refresh on a
+    /// detail screen, and after an Upload, whose Strava copy a Refresh misses when it's older than Strava's newest.
+    func refresh(days dates: [Date]) async {
+        async let health: Void = reload()
+        async let garmin: Void = refreshGarmin(days: dates)
+        async let strava: Void = refreshStrava(days: dates)
+        _ = await (health, garmin, strava)
+    }
+
+    private func refreshGarmin(days dates: [Date]) async {
+        guard let garminIndex, garminService != nil else { return }
+        await runGarmin { try await garminIndex.refresh(days: dates) }
+    }
+
+    func refreshStrava(days dates: [Date]) async {
+        guard let stravaIndex, stravaService != nil else { return }
+        await runStrava { try await stravaIndex.refresh(days: dates) }
+    }
+
     private func loadOlderGarmin() async {
         guard let garminIndex, garminService != nil else { return }
         await runGarmin { try await garminIndex.loadOlder() }

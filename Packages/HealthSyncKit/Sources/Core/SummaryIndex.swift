@@ -83,6 +83,20 @@ public actor SummaryIndex<Item: IndexedActivity> {
         return updated
     }
 
+    /// Fetches the days of `dates` again, e.g. a ride's day after HealthSync uploaded it, or on pull to refresh
+    /// on its detail screen. A Refresh misses changes there when they're older than the newest Activity.
+    @discardableResult
+    public func refresh(days dates: [Date]) async throws -> Snapshot {
+        var updated = snapshot
+        for day in Set(dates.map { calendar.startOfDay(for: $0) }).sorted() {
+            let fetched = try await fetch(from: day, to: day)
+            let span = day..<calendar.date(byAdding: .day, value: 1, to: day)!
+            updated.activities = merge(fetched, into: updated.activities.filter { !span.contains($0.start) })
+        }
+        try save(updated)
+        return updated
+    }
+
     /// Extends the index further into the past, until it finds at least one older Activity
     /// or decides there are none.
     @discardableResult

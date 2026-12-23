@@ -45,6 +45,17 @@ final class FakeActivityService: GarminActivityService, @unchecked Sendable {
         return GarminSummaryIndex(service: service, fileURL: file, calendar: calendar, now: { fixed })
     }
 
+    @Test func refreshingDaysPicksUpChangesOlderThanTheNewest() async throws {
+        let service = FakeActivityService([ride(1, daysAgo: 1), ride(2, daysAgo: 10)], calendar: calendar)
+        let index = makeIndex(service)
+        try await index.refresh()
+        // Uploaded to a day a normal Refresh doesn't look at again; another ride that day was deleted.
+        service.all = [ride(1, daysAgo: 1), ride(3, daysAgo: 10)]
+        #expect(try await index.refresh().activities.map(\.id) == [1, 2])
+        let refreshed = try await index.refresh(days: [ride(3, daysAgo: 10).start])
+        #expect(refreshed.activities.map(\.id) == [1, 3])
+    }
+
     @Test func firstRefreshCoversNinetyDays() async throws {
         let service = FakeActivityService([ride(1, daysAgo: 1), ride(2, daysAgo: 89), ride(3, daysAgo: 91)], calendar: calendar)
         let snapshot = try await makeIndex(service).refresh()

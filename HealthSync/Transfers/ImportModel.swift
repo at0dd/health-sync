@@ -25,6 +25,8 @@ final class ImportModel {
     private(set) var writeAccess = WriteAccess.none
     /// Goes up each time an Upload reaches Strava, so the Activities list can refresh Strava.
     private(set) var uploadGeneration = 0
+    /// When the rides behind `uploadGeneration`'s last change started, for refreshing those days.
+    private(set) var lastUploadedDays: [Date] = []
     /// Goes up each time the queue is ready with the current Services, so Auto-Sync can run.
     private(set) var servicesGeneration = 0
 
@@ -119,7 +121,11 @@ final class ImportModel {
     }
 
     private func update(_ state: ImportQueue.State) async {
-        if Self.uploadedCount(state) != Self.uploadedCount(self.state) { uploadGeneration += 1 }
+        let uploaded = Self.uploaded(state).subtracting(Self.uploaded(self.state))
+        if !uploaded.isEmpty {
+            lastUploadedDays = state.items.filter { uploaded.contains($0.id) }.map(\.summary.start)
+            uploadGeneration += 1
+        }
         self.state = state
         // A Merge may have added to the Cleanup Checklist.
         cleanup = await checklist.items
@@ -150,8 +156,8 @@ final class ImportModel {
         await checkGarminConnectSync()
     }
 
-    private static func uploadedCount(_ state: ImportQueue.State) -> Int {
-        state.items.filter { $0.isUpload && $0.status == .imported }.count
+    private static func uploaded(_ state: ImportQueue.State) -> Set<String> {
+        Set(state.items.filter { $0.isUpload && $0.status == .imported }.map(\.id))
     }
 
     /// Returns once nothing is running, e.g. before a background refresh ends.
