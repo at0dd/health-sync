@@ -66,6 +66,40 @@ import Testing
         #expect(totals.timerTime == 79 && totals.ascent == 250)
     }
 
+    @Test func roundTripsLaps() throws {
+        var original = generated()
+        let laps = [DateInterval(start: start, duration: 60), DateInterval(start: start + 60, duration: 59)]
+        original.laps = laps
+        #expect(try FITActivity(fitData: original.fitData(sport: .running, isIndoor: false)).laps == laps)
+    }
+
+    @Test func roundTripsAPoolSwim() throws {
+        var original = generated()
+        original.route = []
+        let laps = [DateInterval(start: start, duration: 70), DateInterval(start: start + 70, duration: 49)]
+        original.laps = laps
+        // A rest between the second and third lengths.
+        original.swim = SwimDetails(poolLengthMeters: 22.86, lengths: [
+            .init(times: DateInterval(start: start, duration: 30), strokes: 18, stroke: .freestyle),
+            .init(times: DateInterval(start: start + 30, duration: 31), strokes: 20, stroke: .butterfly),
+            .init(times: DateInterval(start: start + 70, duration: 40), stroke: .drill),
+        ])
+        let data = try original.fitData(sport: .swimming, isIndoor: true)
+        let read = try FITActivity(fitData: data)
+        #expect(read.swim == original.swim)
+        #expect(read.laps == laps)
+        let totals = try FITActivity.sessionTotals(fitData: data)
+        #expect(totals.sport == 5 && totals.subSport == 17)
+    }
+
+    @Test func roundTripsOpenWaterStrokes() throws {
+        var original = generated()
+        original.swim = SwimDetails(poolLengthMeters: nil, strokes: 640)
+        #expect(try FITActivity(fitData: original.fitData(sport: .swimming, isIndoor: false)).swim == original.swim)
+        // Other sports' cycles aren't strokes.
+        #expect(try FITActivity(fitData: original.fitData(sport: .cycling, isIndoor: false)).swim == nil)
+    }
+
     @Test func stepCadenceIsStoredPerFootAndReadForBoth() throws {
         let steps = MeasurementSeries(kind: .cadence, samples: [171, 172].enumerated().map {
             MeasurementSample(date: start + Double($0), value: $1)
@@ -78,7 +112,10 @@ import Testing
         // FIT's own numbers for sport and sub-sport, which Strava reads the Activity's type from.
         let expected: [(ActivityKind, Bool, UInt8, UInt8)] = [
             (.cycling, false, 2, 7), (.running, false, 1, 0), (.running, true, 1, 1), (.hiking, false, 17, 0),
-            (.strength, true, 10, 20), (.yoga, true, 10, 43), (.hiit, true, 62, 70), (.other, false, 0, 0),
+            (.strength, true, 10, 20), (.yoga, true, 10, 43), (.hiit, true, 62, 70),
+            (.elliptical, true, 4, 15), (.stairClimbing, true, 4, 16), (.pilates, true, 10, 44), (.crossCountrySkiing, false, 12, 0),
+            (.downhillSkiing, false, 13, 38), (.snowboarding, false, 14, 0), (.tennis, false, 8, 0), (.pickleball, false, 64, 84),
+            (.golf, false, 25, 0), (.climbing, true, 31, 68), (.climbing, false, 31, 0), (.soccer, false, 7, 0), (.other, false, 0, 0),
         ]
         for (kind, isIndoor, sport, subSport) in expected {
             let totals = try FITActivity.sessionTotals(fitData: try generated(seconds: 5).fitData(sport: kind, isIndoor: isIndoor))

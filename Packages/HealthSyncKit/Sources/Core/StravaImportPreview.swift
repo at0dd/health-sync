@@ -71,7 +71,7 @@ public struct StravaImportPreview: Sendable, Hashable {
 /// Turns a Strava Activity and its streams into the Workout HealthSync saves.
 public enum StravaImport {
     public static func newWorkout(_ activity: StravaActivity, measurements: [MeasurementSeries], route: [RoutePoint],
-                                  activeEnergyKilocalories: Double?) -> NewWorkout {
+                                  activeEnergyKilocalories: Double?, laps: [DateInterval] = []) -> NewWorkout {
         NewWorkout(
             kind: activity.kind,
             isIndoor: activity.isIndoor,
@@ -80,6 +80,7 @@ public enum StravaImport {
             distanceMeters: activity.distanceMeters,
             activeEnergyKilocalories: activeEnergyKilocalories,
             elevationGainMeters: activity.elevationGainMeters,
+            laps: laps,
             // Apple Health keeps elevation in the route, not as its own Measurement.
             measurements: measurements.filter { $0.kind != .altitude },
             route: activity.isIndoor ? [] : route,

@@ -20,11 +20,15 @@ public struct StravaRecording: Codable, Sendable, Hashable {
     public var measurements: [MeasurementSeries]
     public var route: [RoutePoint]
     public var activeEnergyKilocalories: Double?
+    /// `nil` in recordings staged before laps were read.
+    public var laps: [DateInterval]?
 
-    public init(measurements: [MeasurementSeries], route: [RoutePoint], activeEnergyKilocalories: Double? = nil) {
+    public init(measurements: [MeasurementSeries], route: [RoutePoint], activeEnergyKilocalories: Double? = nil,
+                laps: [DateInterval]? = nil) {
         self.measurements = measurements
         self.route = route
         self.activeEnergyKilocalories = activeEnergyKilocalories
+        self.laps = laps
     }
 }
 
@@ -67,9 +71,10 @@ extension StravaClient: StravaActivityService {
             URLQueryItem(name: "key_by_type", value: "true"),
         ])
         var recording = try Self.decodeRecording(data, start: activity.start, kind: activity.kind)
-        // The list leaves energy out; the Activity's own details have it.
-        let details = try await get(Self.activityPath(activity.id))
-        recording.activeEnergyKilocalories = try JSONDecoder().decode(ActivityDetails.self, from: details).energy
+        // The list leaves energy and laps out; the Activity's own details have them.
+        let details = try JSONDecoder().decode(ActivityDetails.self, from: try await get(Self.activityPath(activity.id)))
+        recording.activeEnergyKilocalories = details.energy
+        recording.laps = details.lapTimes
         return recording
     }
 
@@ -127,9 +132,23 @@ private struct ListedActivity: Decodable {
     }
 }
 
-/// The one field HealthSync reads from an Activity's own details.
+/// What HealthSync reads from an Activity's own details.
 private struct ActivityDetails: Decodable {
+    struct Lap: Decodable {
+        var start_date: String?
+        var elapsed_time: Double?
+    }
+
     var calories: Double?
+    var laps: [Lap]?
+
+    var lapTimes: [DateInterval] {
+        (laps ?? []).compactMap { lap in
+            guard let start = lap.start_date.flatMap({ try? Date($0, strategy: .iso8601) }),
+                  let duration = lap.elapsed_time, duration > 0 else { return nil }
+            return DateInterval(start: start, duration: duration)
+        }
+    }
 
     /// Strava reports 0 when it has no figure.
     var energy: Double? { calories.flatMap { $0 > 0 ? $0 : nil } }

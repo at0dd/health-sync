@@ -88,13 +88,14 @@ import Testing
          "velocity_smooth":{"data":[8.0,8.5,9.0]}}
         """#
         let activity = StravaActivity(id: 7, name: "Ride", sportType: "Ride", start: now, duration: 2)
-        let (client, transport) = try await connectedClient([(200, json, [:]), (200, #"{"id":7,"calories":812.4}"#, [:])])
+        let (client, transport) = try await connectedClient([(200, json, [:]), (200, #"{"id":7,"calories":812.4,"laps":[{"start_date":"2026-12-01T12:00:00Z","elapsed_time":60},{"elapsed_time":5}]}"#, [:])])
         let recording = try await client.recording(of: activity)
 
         let byKind = Dictionary(uniqueKeysWithValues: recording.measurements.map { ($0.kind, $0) })
         // Cadence is zero throughout, as Strava sends for streams a device didn't record: it's left out.
         #expect(Set(byKind.keys) == [.heartRate, .power, .speed, .altitude])
         #expect(recording.activeEnergyKilocalories == 812.4)
+        #expect(recording.laps == [DateInterval(start: try Date("2026-12-01T12:00:00Z", strategy: .iso8601), duration: 60)])
         #expect(byKind[.heartRate]!.samples.map(\.value) == [120, 125, 130])
         #expect(byKind[.heartRate]!.samples.map(\.date) == [now, now + 1, now + 2])
         // A gap in the power stream is skipped, not read as zero.

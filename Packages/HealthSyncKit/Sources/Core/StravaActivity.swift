@@ -60,7 +60,7 @@ public struct StravaActivity: Codable, Sendable, Hashable, Identifiable, Indexed
     public var syncIdentifier: String { "strava:\(id)" }
     public var kind: ActivityKind { ActivityKind(stravaSportType: sportType) }
     public var isIndoor: Bool {
-        isTrainer || sportType.hasPrefix("Virtual") || [.strength, .yoga, .hiit].contains(kind)
+        isTrainer || sportType.hasPrefix("Virtual") || kind.isUsuallyIndoor
     }
     /// Every named type can be imported (docs/design.md › Activity types).
     public var isImportable: Bool { kind.isImportable }
@@ -117,6 +117,28 @@ extension ActivityKind {
             self = .yoga
         case "HighIntensityIntervalTraining":
             self = .hiit
+        case "Elliptical":
+            self = .elliptical
+        case "StairStepper":
+            self = .stairClimbing
+        case "Pilates":
+            self = .pilates
+        case "NordicSki":
+            self = .crossCountrySkiing
+        case "AlpineSki", "BackcountrySki":
+            self = .downhillSkiing
+        case "Snowboard":
+            self = .snowboarding
+        case "Tennis":
+            self = .tennis
+        case "Pickleball":
+            self = .pickleball
+        case "Golf":
+            self = .golf
+        case "RockClimbing":
+            self = .climbing
+        case "Soccer":
+            self = .soccer
         default:
             self = .other
         }

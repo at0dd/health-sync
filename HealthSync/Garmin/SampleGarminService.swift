@@ -15,7 +15,7 @@ struct SampleGarminService: GarminActivityService {
 
     /// Derives Garmin Activities from `sample`'s Garmin Connect rides, then edits `sample` so that:
     /// the newest two rides are only on Garmin (as if Garmin Connect's Apple Health sync were off),
-    /// the third has a second, overlapping Workout from Apple Watch, and there's a Garmin-only hike.
+    /// the third has a second, overlapping Workout from Apple Watch, and there are other sports only on Garmin.
     static func make(from sample: inout SampleWorkouts) -> SampleGarminService {
         var activities: [GarminActivity] = []
         var recordings: [Int64: (FITActivity, isIndoor: Bool, kind: ActivityKind)] = [:]
@@ -74,7 +74,8 @@ struct SampleGarminService: GarminActivityService {
                 measurements: [heartRate, MeasurementSeries(kind: .speed, samples: times.enumerated().map {
                     MeasurementSample(date: $1, value: 1.15 + sin(Double($0) / 25) * 0.3)
                 })],
-                route: [], pauses: [DateInterval(start: start.addingTimeInterval(5_400), duration: 900)]
+                route: [], pauses: [DateInterval(start: start.addingTimeInterval(5_400), duration: 900)],
+                laps: (0..<3).map { DateInterval(start: start.addingTimeInterval(Double($0) * 3_600), duration: 3_600) }
             ), false, .hiking)
 
             for (offset, (name, typeKey, kind)) in [("Morning Yoga", "yoga", ActivityKind.yoga), ("Intervals", "hiit", .hiit)].enumerated() {
@@ -89,6 +90,41 @@ struct SampleGarminService: GarminActivityService {
                 }
                 recordings[id] = (FITActivity(measurements: [MeasurementSeries(kind: .heartRate, samples: samples)], route: []), true, kind)
             }
+
+            // Lengths of a 25 m pool, with a rest after every tenth.
+            let swimID = id + 10
+            let swimStart = newest.start.addingTimeInterval(-86_400 * 3 - 18_000)
+            var lengths: [SwimDetails.Length] = [], sets: [DateInterval] = []
+            var clock = swimStart
+            for index in 0..<40 {
+                let seconds = 31.0 + Double(index % 5)
+                lengths.append(.init(times: DateInterval(start: clock, duration: seconds), strokes: 17 + index % 4,
+                                     stroke: index < 30 ? .freestyle : .breaststroke))
+                clock.addTimeInterval(seconds)
+                guard index % 10 == 9 else { continue }
+                let setStart = sets.last?.end ?? swimStart
+                if index < 39 { clock.addTimeInterval(20) }
+                sets.append(DateInterval(start: setStart, end: clock))
+            }
+            let swimDuration = clock.timeIntervalSince(swimStart)
+            activities.append(GarminActivity(
+                id: swimID, name: "Pool Swim", typeKey: "lap_swimming", start: swimStart, duration: swimDuration,
+                distanceMeters: 1_000, activeEnergyKilocalories: 260, averageHeartRate: 128, maximumHeartRate: 149
+            ))
+            // Speed is zero while resting.
+            let seconds = stride(from: 0.0, through: swimDuration, by: 5).map { swimStart.addingTimeInterval($0) }
+            recordings[swimID] = (FITActivity(
+                measurements: [
+                    MeasurementSeries(kind: .heartRate, samples: seconds.enumerated().map {
+                        MeasurementSample(date: $1, value: 128 + sin(Double($0) / 12) * 15)
+                    }),
+                    MeasurementSeries(kind: .speed, samples: seconds.map { date in
+                        let length = lengths.first { $0.times.start <= date && date < $0.times.end }
+                        return MeasurementSample(date: date, value: length.map { 25 / $0.times.duration } ?? 0)
+                    }),
+                ],
+                route: [], laps: sets, swim: SwimDetails(poolLengthMeters: 25, lengths: lengths)
+            ), true, .swimming)
         }
         return SampleGarminService(activities: activities.sorted { $0.start > $1.start }, recordings: recordings)
     }

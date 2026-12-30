@@ -39,6 +39,21 @@ enum Format {
 
     static func cadence(_ value: Double, activity: ActivityKind) -> String { "\(Int(value.rounded())) \(activity.cadenceUnitSymbol)" }
 
+    /// A swim's figures, each with its title. In open water there's only the stroke count.
+    static let swimFigures: [(title: String, value: (SwimDetails) -> String?)] = [
+        ("Pool Length", { $0.poolLengthMeters.map { poolLength(meters: $0) } }),
+        ("Lengths", { $0.lengths.isEmpty ? nil : "\($0.lengths.count)" }),
+        ("Strokes", { $0.strokes.map { $0.formatted() } }),
+        ("Main Stroke", { $0.mainStroke?.displayName }),
+        ("Avg SWOLF", { $0.averageSWOLF.map { "\(Int($0.rounded()))" } }),
+    ]
+
+    /// "25 m" or "25 yd", whichever the pool was built to.
+    static func poolLength(meters: Double) -> String {
+        let size = SwimDetails.poolSize(meters: meters)
+        return "\(size.value.formatted(.number.precision(.fractionLength(0...2)))) \(size.isYards ? "yd" : "m")"
+    }
+
     /// "Pace" for speed in the activity types that use it.
     static func title(_ kind: MeasurementKind, activity: ActivityKind) -> String {
         kind == .speed && activity.showsPace ? "Pace" : kind.displayName

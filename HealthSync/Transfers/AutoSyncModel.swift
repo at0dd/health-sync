@@ -14,6 +14,17 @@ final class AutoSyncModel {
     var since: Date { didSet { defaults.set(since, forKey: Keys.since) } }
     var uploadToStrava: Bool { didSet { defaults.set(uploadToStrava, forKey: Keys.uploadToStrava) } }
     var importStravaOnly: Bool { didSet { defaults.set(importStravaOnly, forKey: Keys.importStravaOnly) } }
+    /// Activity types Auto-Sync leaves alone. Empty means all of them, including any added later.
+    var skippedSports: Set<ActivityKind> {
+        didSet {
+            defaults.set(skippedSports.map(\.rawValue).sorted(), forKey: Keys.skippedSports)
+            needsReview.removeAll { skippedSports.contains($0.activity.kind) }
+        }
+    }
+    /// Activity types that are saved to Apple Health but not uploaded to Strava.
+    var skippedUploads: Set<ActivityKind> {
+        didSet { defaults.set(skippedUploads.map(\.rawValue).sorted(), forKey: Keys.skippedUploads) }
+    }
 
     private(set) var isChecking = false
     /// When a run last finished checking without a problem.
@@ -37,6 +48,8 @@ final class AutoSyncModel {
         static let since = "autoSync.since"
         static let uploadToStrava = "autoSync.uploadToStrava"
         static let importStravaOnly = "autoSync.importStravaOnly"
+        static let skippedSports = "autoSync.skippedSports"
+        static let skippedUploads = "autoSync.skippedUploads"
         static let lastChecked = "autoSync.lastChecked"
     }
 
@@ -47,6 +60,11 @@ final class AutoSyncModel {
         since = defaults.object(forKey: Keys.since) as? Date ?? Calendar.current.startOfDay(for: .now)
         uploadToStrava = defaults.object(forKey: Keys.uploadToStrava) as? Bool ?? true
         importStravaOnly = defaults.bool(forKey: Keys.importStravaOnly)
+        func sports(_ key: String) -> Set<ActivityKind> {
+            Set((defaults.stringArray(forKey: key) ?? []).compactMap(ActivityKind.init(rawValue:)))
+        }
+        skippedSports = sports(Keys.skippedSports)
+        skippedUploads = sports(Keys.skippedUploads)
         lastChecked = defaults.object(forKey: Keys.lastChecked) as? Date
     }
 
@@ -77,7 +95,8 @@ final class AutoSyncModel {
         let now = Date.now
         lastAttempt = now
         let window = AutoSyncPlan.window(since: since, lastChecked: lastChecked, now: now)
-        let options = AutoSyncPlan.Options(since: since, uploadToStrava: uploadToStrava, importStravaOnly: importStravaOnly)
+        let options = AutoSyncPlan.Options(since: since, uploadToStrava: uploadToStrava, importStravaOnly: importStravaOnly,
+                                           skippedSports: skippedSports, skippedUploads: skippedUploads)
         do {
             // An update can add activity types, and with them Apple Health data the user hasn't been asked about.
             if !inBackground { try await imports.requestWriteAccess(.newTypes) }

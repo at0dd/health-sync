@@ -15,6 +15,17 @@ extension ActivityKind {
         case .strength: .pink
         case .yoga: .mint
         case .hiit: .red
+        case .elliptical: .purple
+        case .stairClimbing: .gray
+        case .pilates: .mint
+        case .crossCountrySkiing: .blue
+        case .downhillSkiing: .cyan
+        case .snowboarding: .indigo
+        case .tennis: .yellow
+        case .pickleball: .green
+        case .golf: .green
+        case .climbing: .brown
+        case .soccer: .teal
         case .other: .indigo
         }
     }

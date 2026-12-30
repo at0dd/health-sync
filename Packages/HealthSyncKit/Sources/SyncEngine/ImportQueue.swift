@@ -375,7 +375,7 @@ public actor ImportQueue {
     private func importStrava(_ activity: StravaActivity) async throws {
         let recording = try await stravaRecording(activity)
         try await saveWorkout(StravaImport.newWorkout(activity, measurements: recording.measurements, route: recording.route,
-                                                      activeEnergyKilocalories: recording.activeEnergyKilocalories))
+                                                      activeEnergyKilocalories: recording.activeEnergyKilocalories, laps: recording.laps ?? []))
         staging.removeStravaStreams(activity.id)
     }
 
@@ -386,12 +386,13 @@ public actor ImportQueue {
             case .garmin(let activity):
                 let recording = try await garminRecording(activity)
                 data[record.id] = RecordData(summary: activity.summary, measurements: recording.measurements, route: recording.route,
-                                             pauses: GarminImport.pauses(activity, recording: recording))
+                                             pauses: GarminImport.pauses(activity, recording: recording), laps: recording.laps, swim: recording.swim)
             case .strava(let activity):
                 let recording = try await stravaRecording(activity)
                 var summary = activity.summary
                 summary.activeEnergyKilocalories = recording.activeEnergyKilocalories
-                data[record.id] = RecordData(summary: summary, measurements: recording.measurements, route: recording.route)
+                data[record.id] = RecordData(summary: summary, measurements: recording.measurements, route: recording.route,
+                                             laps: recording.laps ?? [])
             case .workout(let workout):
                 do {
                     // A Workout deleted since the Preview has nothing to give; the rest are used instead.
@@ -399,8 +400,10 @@ public actor ImportQueue {
                     async let measurements = store.measurements(for: workout.id)
                     async let route = store.route(for: workout.id)
                     async let pauses = store.pauses(for: workout.id)
+                    async let laps = store.laps(for: workout.id)
+                    async let swim = store.swim(for: workout.id)
                     data[record.id] = RecordData(summary: workout, measurements: try await measurements, route: try await route,
-                                                 pauses: try await pauses)
+                                                 pauses: try await pauses, laps: try await laps, swim: try await swim)
                 } catch WorkoutWriteError.healthLocked {
                     throw PauseError(reason: .healthLocked)
                 }
@@ -516,8 +519,10 @@ public actor ImportQueue {
             async let measurements = store.measurements(for: current.id)
             async let route = store.route(for: current.id)
             async let pauses = store.pauses(for: current.id)
+            async let laps = store.laps(for: current.id)
+            async let swim = store.swim(for: current.id)
             let recording = FITActivity(measurements: try await measurements, route: current.isIndoor ? [] : try await route,
-                                        pauses: try await pauses)
+                                        pauses: try await pauses, laps: try await laps, swim: try await swim)
             guard !recording.measurements.isEmpty || !recording.route.isEmpty else { throw UploadError.nothingRecorded }
             return try recording.fitData(sport: current.kind, isIndoor: current.isIndoor, distanceMeters: current.distanceMeters,
                                          activeEnergyKilocalories: current.activeEnergyKilocalories,
@@ -609,6 +614,8 @@ public enum GarminImport {
             activeEnergyKilocalories: activity.activeEnergyKilocalories,
             elevationGainMeters: activity.elevationGainMeters,
             pauses: pauses(activity, recording: recording),
+            laps: recording.laps,
+            swim: recording.swim,
             // Apple Health keeps elevation in the route, not as its own Measurement.
             measurements: recording.measurements.filter { $0.kind != .altitude },
             route: activity.isIndoor ? [] : recording.route,
