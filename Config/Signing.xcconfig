@@ -1,0 +1,8 @@
+// The Apple developer team that signs the app. It's personal, so it isn't committed: create
+// Config/Local.xcconfig, which Git ignores, with one line:
+//
+//     DEVELOPMENT_TEAM = ABCDE12345
+//
+// Choosing a team in Xcode's Signing & Capabilities writes it to the project file instead.
+DEVELOPMENT_TEAM =
+#include? "Local.xcconfig"
