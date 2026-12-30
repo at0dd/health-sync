@@ -11,7 +11,7 @@ struct AutoSyncSettingsView: View {
         @Bindable var autoSync = autoSync
         Form {
             Section {
-                Toggle("Auto-Sync", isOn: Binding(get: { autoSync.isOn }, set: setOn))
+                Toggle("Auto-Sync", isOn: Binding(get: { autoSync.isOn }, set: { setOn($0) }))
                     .disabled(!garmin.hasKey && strava.token == nil)
             } footer: {
                 if !garmin.hasKey && strava.token == nil {
