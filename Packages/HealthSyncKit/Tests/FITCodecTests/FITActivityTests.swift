@@ -55,6 +55,37 @@ import Testing
         #expect(!read.measurements.contains { $0.kind == .altitude })
     }
 
+    @Test func roundTripsPausesAndClimb() throws {
+        var original = generated()
+        original.pauses = [DateInterval(start: start + 20, duration: 10), DateInterval(start: start + 60, duration: 30)]
+        let data = try original.fitData(sport: .cycling, isIndoor: false, elevationGainMeters: 250)
+        let read = try FITActivity(fitData: data)
+        #expect(read.pauses == original.pauses)
+        #expect(read.stopped == start + 119)
+        let totals = try FITActivity.sessionTotals(fitData: data)
+        #expect(totals.timerTime == 79 && totals.ascent == 250)
+    }
+
+    @Test func stepCadenceIsStoredPerFootAndReadForBoth() throws {
+        let steps = MeasurementSeries(kind: .cadence, samples: [171, 172].enumerated().map {
+            MeasurementSample(date: start + Double($0), value: $1)
+        })
+        let read = try FITActivity(fitData: FITActivity(measurements: [steps], route: []).fitData(sport: .running, isIndoor: false))
+        #expect(read.measurements.first?.samples.map(\.value) == [171, 172])
+    }
+
+    @Test func fileNamesItsSport() throws {
+        // FIT's own numbers for sport and sub-sport, which Strava reads the Activity's type from.
+        let expected: [(ActivityKind, Bool, UInt8, UInt8)] = [
+            (.cycling, false, 2, 7), (.running, false, 1, 0), (.running, true, 1, 1), (.hiking, false, 17, 0),
+            (.strength, true, 10, 20), (.yoga, true, 10, 43), (.hiit, true, 62, 70), (.other, false, 0, 0),
+        ]
+        for (kind, isIndoor, sport, subSport) in expected {
+            let totals = try FITActivity.sessionTotals(fitData: try generated(seconds: 5).fitData(sport: kind, isIndoor: isIndoor))
+            #expect(totals.sport == sport && totals.subSport == subSport, "\(kind)")
+        }
+    }
+
     @Test func writesTotalsAndRunningDistanceForStrava() throws {
         let data = try generated().fitData(sport: .cycling, isIndoor: false, distanceMeters: 1_500, activeEnergyKilocalories: 42.4)
         let totals = try FITActivity.sessionTotals(fitData: data)

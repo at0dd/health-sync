@@ -66,7 +66,7 @@ extension StravaClient: StravaActivityService {
             URLQueryItem(name: "keys", value: Self.streamKeys),
             URLQueryItem(name: "key_by_type", value: "true"),
         ])
-        var recording = try Self.decodeRecording(data, start: activity.start)
+        var recording = try Self.decodeRecording(data, start: activity.start, kind: activity.kind)
         // The list leaves energy out; the Activity's own details have it.
         let details = try await get(Self.activityPath(activity.id))
         recording.activeEnergyKilocalories = try JSONDecoder().decode(ActivityDetails.self, from: details).energy
@@ -77,8 +77,8 @@ extension StravaClient: StravaActivityService {
         try JSONDecoder().decode([ListedActivity].self, from: data).compactMap(\.activity)
     }
 
-    static func decodeRecording(_ data: Data, start: Date) throws -> StravaRecording {
-        try JSONDecoder().decode(Streams.self, from: data).recording(start: start)
+    static func decodeRecording(_ data: Data, start: Date, kind: ActivityKind) throws -> StravaRecording {
+        try JSONDecoder().decode(Streams.self, from: data).recording(start: start, kind: kind)
     }
 }
 
@@ -91,6 +91,8 @@ private struct ListedActivity: Decodable {
     var type: String?
     var start_date: String?
     var elapsed_time: Double?
+    var moving_time: Double?
+    var total_elevation_gain: Double?
     var trainer: Bool?
     var distance: Double?
     var average_heartrate: Double?
@@ -104,10 +106,12 @@ private struct ListedActivity: Decodable {
     var activity: StravaActivity? {
         guard let start = start_date.flatMap({ try? Date($0, strategy: .iso8601) }) else { return nil }
         let measuredPower = device_watts == true
+        let sportType = sport_type ?? type ?? "Workout"
+        let countsSteps = ActivityKind(stravaSportType: sportType).countsSteps
         return StravaActivity(
             id: id,
             name: name ?? "",
-            sportType: sport_type ?? type ?? "Workout",
+            sportType: sportType,
             start: start,
             duration: elapsed_time ?? 0,
             isTrainer: trainer ?? false,
@@ -116,7 +120,9 @@ private struct ListedActivity: Decodable {
             maximumHeartRate: max_heartrate,
             averagePowerWatts: measuredPower ? average_watts : nil,
             maximumPowerWatts: measuredPower ? max_watts : nil,
-            averageCadence: average_cadence
+            averageCadence: average_cadence.map { countsSteps ? $0 * 2 : $0 },
+            pausedDuration: elapsed_time.flatMap { elapsed in moving_time.map { max(elapsed - $0, 0) } },
+            elevationGainMeters: total_elevation_gain.flatMap { $0 > 0 ? $0 : nil }
         )
     }
 }
@@ -142,13 +148,15 @@ private struct Streams: Decodable {
     var cadence: Stream<Double>?
     var velocity_smooth: Stream<Double>?
 
-    func recording(start: Date) -> StravaRecording {
+    func recording(start: Date, kind activityKind: ActivityKind) -> StravaRecording {
         let offsets = time?.data ?? []
         func date(_ index: Int) -> Date? { offsets.indices.contains(index) ? offsets[index].map { start.addingTimeInterval($0) } : nil }
         func series(_ kind: MeasurementKind, _ stream: Stream<Double>?) -> MeasurementSeries? {
             let samples = (stream?.data ?? []).enumerated().compactMap { index, value in
                 value.flatMap { value in date(index).map { MeasurementSample(date: $0, value: value) } }
             }
+            // Strava counts one foot's steps.
+            .map { kind == .cadence && activityKind.countsSteps ? MeasurementSample(date: $0.date, value: $0.value * 2) : $0 }
             // Strava sends speed as zeros throughout for an activity without GPS: that's no Measurement.
             guard samples.contains(where: { $0.value != 0 }) else { return nil }
             return MeasurementSeries(kind: kind, samples: samples)

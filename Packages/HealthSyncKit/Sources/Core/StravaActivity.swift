@@ -19,6 +19,9 @@ public struct StravaActivity: Codable, Sendable, Hashable, Identifiable, Indexed
     public var averagePowerWatts: Double?
     public var maximumPowerWatts: Double?
     public var averageCadence: Double?
+    /// Elapsed time minus Strava's moving time.
+    public var pausedDuration: TimeInterval?
+    public var elevationGainMeters: Double?
 
     public init(
         id: Int64,
@@ -32,7 +35,9 @@ public struct StravaActivity: Codable, Sendable, Hashable, Identifiable, Indexed
         maximumHeartRate: Double? = nil,
         averagePowerWatts: Double? = nil,
         maximumPowerWatts: Double? = nil,
-        averageCadence: Double? = nil
+        averageCadence: Double? = nil,
+        pausedDuration: TimeInterval? = nil,
+        elevationGainMeters: Double? = nil
     ) {
         self.id = id
         self.name = name
@@ -46,18 +51,23 @@ public struct StravaActivity: Codable, Sendable, Hashable, Identifiable, Indexed
         self.averagePowerWatts = averagePowerWatts
         self.maximumPowerWatts = maximumPowerWatts
         self.averageCadence = averageCadence
+        self.pausedDuration = pausedDuration
+        self.elevationGainMeters = elevationGainMeters
     }
 
     public var end: Date { start.addingTimeInterval(duration) }
     /// The sync identifier of this Activity's Workout once imported: "strava:<activity ID>".
     public var syncIdentifier: String { "strava:\(id)" }
     public var kind: ActivityKind { ActivityKind(stravaSportType: sportType) }
-    public var isIndoor: Bool { isTrainer || sportType.hasPrefix("Virtual") }
-    /// Only cycling can be imported for now (docs/design.md › Activity types).
-    public var isImportable: Bool { kind == .cycling }
+    public var isIndoor: Bool {
+        isTrainer || sportType.hasPrefix("Virtual") || [.strength, .yoga, .hiit].contains(kind)
+    }
+    /// Every named type can be imported (docs/design.md › Activity types).
+    public var isImportable: Bool { kind.isImportable }
 
     /// "VirtualRide" → "Virtual Ride", "MountainBikeRide" → "Mountain Bike Ride".
     public var typeName: String {
+        if kind == .hiit { return kind.displayName }
         var words: [String] = []
         for character in sportType {
             if character.isUppercase || words.isEmpty { words.append(String(character)) } else { words[words.count - 1].append(character) }
@@ -73,7 +83,8 @@ public struct StravaActivity: Codable, Sendable, Hashable, Identifiable, Indexed
             distanceMeters: distanceMeters,
             averageHeartRate: averageHeartRate, maximumHeartRate: maximumHeartRate,
             averagePowerWatts: averagePowerWatts, maximumPowerWatts: maximumPowerWatts,
-            averageCadence: averageCadence, syncIdentifier: syncIdentifier
+            averageCadence: averageCadence, pausedDuration: pausedDuration,
+            elevationGainMeters: elevationGainMeters, syncIdentifier: syncIdentifier
         )
     }
 }
@@ -102,6 +113,10 @@ extension ActivityKind {
             self = .paddling
         case "WeightTraining":
             self = .strength
+        case "Yoga":
+            self = .yoga
+        case "HighIntensityIntervalTraining":
+            self = .hiit
         default:
             self = .other
         }

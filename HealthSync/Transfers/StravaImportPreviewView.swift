@@ -50,7 +50,7 @@ struct StravaImportPreviewView: View {
             if !preview.new.isEmpty && !preview.seesOtherAppsWorkouts {
                 Section {
                     Label {
-                        Text("HealthSync can't see any workouts from other apps in these dates. If Garmin Connect, RunGap or your Apple Watch saved these rides to Apple Health, they'll be imported twice. Check that HealthSync can read Workouts in **Settings › Privacy & Security › Health › HealthSync**.")
+                        Text("HealthSync can't see any workouts from other apps in these dates. If Garmin Connect, RunGap or your Apple Watch saved these activities to Apple Health, they'll be imported twice. Check that HealthSync can read Workouts in **Settings › Privacy & Security › Health › HealthSync**.")
                             .font(.subheadline)
                     } icon: {
                         Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)

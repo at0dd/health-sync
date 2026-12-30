@@ -3,14 +3,14 @@ import Foundation
 import Observation
 import SyncEngine
 
-/// Auto-Sync: Garmin → Apple Health → Strava for new rides from the day it's switched on, plus
-/// Strava-only rides when chosen (docs/design.md › M4 › PR 2). It runs when the app opens, from Sync Now,
+/// Auto-Sync: Garmin → Apple Health → Strava for new activities from the day it's switched on, plus
+/// Strava-only activities when chosen (docs/design.md › M4 › PR 2). It runs when the app opens, from Sync Now,
 /// and on iOS background refresh once that's switched on (`BackgroundSync`). Each run that finds
 /// something queues it as one Transfer, so it shows in the history like an Import.
 @Observable
 final class AutoSyncModel {
     var isOn: Bool { didSet { defaults.set(isOn, forKey: Keys.isOn) } }
-    /// Rides that started before this are left alone.
+    /// Activities that started before this are left alone.
     var since: Date { didSet { defaults.set(since, forKey: Keys.since) } }
     var uploadToStrava: Bool { didSet { defaults.set(uploadToStrava, forKey: Keys.uploadToStrava) } }
     var importStravaOnly: Bool { didSet { defaults.set(importStravaOnly, forKey: Keys.importStravaOnly) } }
@@ -18,9 +18,9 @@ final class AutoSyncModel {
     private(set) var isChecking = false
     /// When a run last finished checking without a problem.
     private(set) var lastChecked: Date? { didSet { defaults.set(lastChecked, forKey: Keys.lastChecked) } }
-    /// Rides the last run queued, until the next run; `nil` before the first run since launch.
+    /// Activities the last run queued, until the next run; `nil` before the first run since launch.
     private(set) var lastQueued: Int?
-    /// Garmin rides already in Apple Health from another app, waiting for the user to merge them.
+    /// Garmin activities already in Apple Health from another app, waiting for the user to merge them.
     private(set) var needsReview: [ImportPreview.Duplicate] = []
     /// Why the last run couldn't check, until one succeeds.
     private(set) var problem: String?
@@ -53,7 +53,7 @@ final class AutoSyncModel {
     /// Switches Auto-Sync on from today, after asking for permission to save Workouts, then runs it.
     func turnOn() async throws {
         try await imports.requestWriteAccess()
-        // From the day it's switched on: rides from while it was off aren't picked up by surprise.
+        // From the day it's switched on: activities from while it was off aren't picked up by surprise.
         if !isOn { since = Calendar.current.startOfDay(for: .now) }
         isOn = true
         await syncNow()
@@ -67,8 +67,9 @@ final class AutoSyncModel {
         await syncNow()
     }
 
-    /// Checks for new rides and queues them.
-    func syncNow() async {
+    /// Checks for new activities and queues them.
+    /// - Parameter inBackground: nobody is looking, so nothing asks for permission.
+    func syncNow(inBackground: Bool = false) async {
         // Before the queue is ready at launch, `ImportModel.servicesGeneration` brings it back here.
         guard isOn, !isChecking, imports.isReady else { return }
         isChecking = true
@@ -78,6 +79,8 @@ final class AutoSyncModel {
         let window = AutoSyncPlan.window(since: since, lastChecked: lastChecked, now: now)
         let options = AutoSyncPlan.Options(since: since, uploadToStrava: uploadToStrava, importStravaOnly: importStravaOnly)
         do {
+            // An update can add activity types, and with them Apple Health data the user hasn't been asked about.
+            if !inBackground { try await imports.requestWriteAccess(.newTypes) }
             let plan = try await imports.autoSyncPlan(window: window, options: options)
             try await imports.start(autoSync: plan)
             needsReview = plan.needsReview
@@ -91,7 +94,7 @@ final class AutoSyncModel {
 
     /// A background refresh: checks, then lets the queue run until it's done or iOS ends the refresh.
     func runInBackground() async {
-        await syncNow()
+        await syncNow(inBackground: true)
         await imports.waitUntilStopped()
     }
 

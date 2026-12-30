@@ -135,15 +135,19 @@ func makeJWT(expiresAt: Date) -> String {
         [{"activityId": 101, "activityName": "Morning Ride", "activityType": {"typeKey": "road_biking"},
           "beginTimestamp": 1800000000000, "elapsedDuration": 3600.5, "duration": 3500, "distance": 30000.0,
           "calories": 800, "averageHR": 140, "maxHR": 170, "avgPower": 210, "maxPower": 600,
-          "averageBikingCadenceInRevPerMinute": 88, "startLatitude": 1.0},
+          "averageBikingCadenceInRevPerMinute": 88, "elevationGain": 412.0, "startLatitude": 1.0},
          {"activityId": 102, "activityType": {"typeKey": "indoor_cycling"}, "startTimeGMT": "2027-01-15 08:00:00",
-          "duration": 1800, "distance": 0.0}]
+          "duration": 1800, "distance": 0.0},
+         {"activityId": 103, "activityType": {"typeKey": "running"}, "startTimeGMT": "2027-01-16 08:00:00",
+          "duration": 1800, "averageRunningCadenceInStepsPerMinute": 172.0}]
         """
         let activities = try GarminClient.decodeActivities(Data(json.utf8))
-        #expect(activities.count == 2)
+        #expect(activities.count == 3)
+        #expect(activities[2].averageCadence == 172 && activities[2].pausedDuration == nil)
         let ride = activities[0]
         #expect(ride.id == 101 && ride.name == "Morning Ride" && ride.kind == .cycling)
         #expect(ride.start == Date(timeIntervalSince1970: 1_800_000_000) && ride.duration == 3600.5)
+        #expect(ride.pausedDuration == 100.5 && ride.summary.activeDuration == 3500 && ride.elevationGainMeters == 412)
         #expect(ride.averagePowerWatts == 210 && ride.averageCadence == 88 && ride.distanceMeters == 30_000)
         let indoor = activities[1]
         #expect(indoor.start == (try Date("2027-01-15T08:00:00Z", strategy: .iso8601)))

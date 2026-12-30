@@ -184,10 +184,13 @@ public struct RecordData: Sendable, Hashable {
     public var measurements: [MeasurementSeries]
     public var route: [RoutePoint]
 
-    public init(summary: WorkoutSummary, measurements: [MeasurementSeries], route: [RoutePoint]) {
+    public var pauses: [DateInterval]
+
+    public init(summary: WorkoutSummary, measurements: [MeasurementSeries], route: [RoutePoint], pauses: [DateInterval] = []) {
         self.summary = summary
         self.measurements = measurements
         self.route = route
+        self.pauses = pauses
     }
 
     public func has(_ part: MergePart) -> Bool {
@@ -215,7 +218,8 @@ public enum MergePlanner {
             let clipped = series.samples.filter { $0.date >= start && $0.date <= end }
             if !clipped.isEmpty { measurements.append(MeasurementSeries(kind: kind, samples: clipped)) }
         }
-        let route = request.source(for: .route, has: has)
+        let routeRecord = request.source(for: .route, has: has)
+        let route = routeRecord
             .flatMap { data[$0.id]?.route }
             .map { $0.filter { $0.date >= start && $0.date <= end } } ?? []
 
@@ -226,6 +230,10 @@ public enum MergePlanner {
             end: end,
             distanceMeters: totals.distanceMeters,
             activeEnergyKilocalories: totals.activeEnergyKilocalories,
+            // The climb belongs with the route it was measured on.
+            elevationGainMeters: routeRecord.flatMap { data[$0.id]?.summary.elevationGainMeters } ?? totals.elevationGainMeters,
+            // Pauses are part of the times.
+            pauses: data[totalsRecord.id]?.pauses ?? [],
             measurements: measurements,
             route: route.count > 1 ? route : [],
             syncIdentifier: request.syncIdentifier,

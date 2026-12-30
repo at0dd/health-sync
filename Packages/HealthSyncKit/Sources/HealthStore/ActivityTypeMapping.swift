@@ -13,6 +13,8 @@ enum ActivityTypeMapping {
         .rowing: [.rowing],
         .paddling: [.paddleSports],
         .strength: [.traditionalStrengthTraining, .functionalStrengthTraining, .coreTraining],
+        .yoga: [.yoga],
+        .hiit: [.highIntensityIntervalTraining],
     ]
 
     static let allMappedTypes: [HKWorkoutActivityType] = kinds.values.flatMap { $0 }

@@ -54,6 +54,16 @@ public actor ImportQueue {
             }
         }
 
+        /// Which Activity it's for: an Import and the Upload that follows it share one.
+        public var activityID: String {
+            switch action {
+            case .importGarmin(let activity): activity.syncIdentifier
+            case .importStrava(let activity): activity.syncIdentifier
+            case .merge(let request): request.syncIdentifier
+            case .uploadStrava(let request): request.syncIdentifier
+            }
+        }
+
         /// The Garmin Activity this item imports, merges or uploads the file of, if any.
         public var garminActivity: GarminActivity? {
             switch action {
@@ -128,6 +138,10 @@ public actor ImportQueue {
         public var imported: [Item] { items.filter { $0.status == .imported } }
         public var failed: [Item] { items.filter { if case .failed = $0.status { true } else { false } } }
         public var uploads: [Item] { items.filter(\.isUpload) }
+        /// Activities in it. One that's imported and uploaded is two items but counts once.
+        public var activityCount: Int { Set(items.map(\.activityID)).count }
+        /// Activities with nothing left to do.
+        public var finishedActivityCount: Int { activityCount - Set(pending.map(\.activityID)).count }
         public var hasPending: Bool { items.contains { $0.status == .pending } }
         public var hasFailures: Bool { !failed.isEmpty }
     }
@@ -371,7 +385,8 @@ public actor ImportQueue {
             switch record {
             case .garmin(let activity):
                 let recording = try await garminRecording(activity)
-                data[record.id] = RecordData(summary: activity.summary, measurements: recording.measurements, route: recording.route)
+                data[record.id] = RecordData(summary: activity.summary, measurements: recording.measurements, route: recording.route,
+                                             pauses: GarminImport.pauses(activity, recording: recording))
             case .strava(let activity):
                 let recording = try await stravaRecording(activity)
                 var summary = activity.summary
@@ -383,7 +398,9 @@ public actor ImportQueue {
                     guard try await store.workout(id: workout.id) != nil else { continue }
                     async let measurements = store.measurements(for: workout.id)
                     async let route = store.route(for: workout.id)
-                    data[record.id] = RecordData(summary: workout, measurements: try await measurements, route: try await route)
+                    async let pauses = store.pauses(for: workout.id)
+                    data[record.id] = RecordData(summary: workout, measurements: try await measurements, route: try await route,
+                                                 pauses: try await pauses)
                 } catch WorkoutWriteError.healthLocked {
                     throw PauseError(reason: .healthLocked)
                 }
@@ -498,10 +515,13 @@ public actor ImportQueue {
             guard let current = try await store.workout(id: workout.id) else { throw UploadError.workoutMissing }
             async let measurements = store.measurements(for: current.id)
             async let route = store.route(for: current.id)
-            let recording = FITActivity(measurements: try await measurements, route: current.isIndoor ? [] : try await route)
+            async let pauses = store.pauses(for: current.id)
+            let recording = FITActivity(measurements: try await measurements, route: current.isIndoor ? [] : try await route,
+                                        pauses: try await pauses)
             guard !recording.measurements.isEmpty || !recording.route.isEmpty else { throw UploadError.nothingRecorded }
             return try recording.fitData(sport: current.kind, isIndoor: current.isIndoor, distanceMeters: current.distanceMeters,
-                                         activeEnergyKilocalories: current.activeEnergyKilocalories)
+                                         activeEnergyKilocalories: current.activeEnergyKilocalories,
+                                         elevationGainMeters: current.elevationGainMeters)
         } catch WorkoutWriteError.healthLocked {
             throw PauseError(reason: .healthLocked)
         }
@@ -550,7 +570,7 @@ public enum UploadError: Error, LocalizedError {
         switch self {
         case .workoutMissing: "This workout is no longer in Apple Health."
         case .nothingRecorded: "This workout has no heart rate, power, speed or route to upload."
-        case .stillProcessing: "Strava is still processing this ride. Try again in a few minutes to check on it."
+        case .stillProcessing: "Strava is still processing this activity. Try again in a few minutes to check on it."
         case .rejected(let message): "Strava couldn't use the file: \(message)"
         }
     }
@@ -570,6 +590,15 @@ public enum ImportError: Error, LocalizedError {
 
 /// Turns a Garmin Activity and its FIT file into the Workout HealthSync saves.
 public enum GarminImport {
+    /// The file's pauses, plus the time between stopping the timer and saving, when Garmin's elapsed time counts it.
+    public static func pauses(_ activity: GarminActivity, recording: FITActivity) -> [DateInterval] {
+        let known = recording.pauses.reduce(0) { $0 + $1.duration }
+        guard let stopped = recording.stopped, let paused = activity.pausedDuration, paused - known >= 1,
+              activity.end.timeIntervalSince(stopped) >= 1 else { return recording.pauses }
+        let start = max(stopped, activity.end.addingTimeInterval(known - paused))
+        return recording.pauses + [DateInterval(start: start, end: activity.end)]
+    }
+
     public static func newWorkout(_ activity: GarminActivity, recording: FITActivity) -> NewWorkout {
         NewWorkout(
             kind: activity.kind,
@@ -578,6 +607,8 @@ public enum GarminImport {
             end: activity.end,
             distanceMeters: activity.distanceMeters,
             activeEnergyKilocalories: activity.activeEnergyKilocalories,
+            elevationGainMeters: activity.elevationGainMeters,
+            pauses: pauses(activity, recording: recording),
             // Apple Health keeps elevation in the route, not as its own Measurement.
             measurements: recording.measurements.filter { $0.kind != .altitude },
             route: activity.isIndoor ? [] : recording.route,

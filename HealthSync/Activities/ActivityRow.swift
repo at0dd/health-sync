@@ -50,12 +50,12 @@ struct ActivityRow: View {
         if hasDistance, let meters = summary.distanceMeters {
             return Format.distance(meters: meters, units: units)
         }
-        return Format.duration(summary.duration)
+        return Format.duration(summary.activeDuration)
     }
 
     private var details: String {
         var parts: [String] = []
-        if hasDistance { parts.append(Format.duration(summary.duration)) }
+        if hasDistance { parts.append(Format.duration(summary.activeDuration)) }
         if let watts = summary.averagePowerWatts { parts.append("\(Int(watts.rounded())) W") }
         parts.append(activity.start.formatted(date: .omitted, time: .shortened))
         // Apple Health's Source Apps; an Activity not in Apple Health names its Services ("Garmin, Strava").

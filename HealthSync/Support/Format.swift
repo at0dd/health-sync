@@ -18,7 +18,35 @@ enum Format {
         units.speed(metersPerSecond: metersPerSecond).formatted(.measurement(width: .abbreviated, usage: .asProvided, numberFormatStyle: .number.precision(.fractionLength(1))))
     }
 
-    static func value(_ value: Double, kind: MeasurementKind, units: UnitPreferences) -> String {
+    /// "5:32 /km", or "–" when it's too slow to have a pace.
+    static func pace(metersPerSecond: Double, activity: ActivityKind, units: UnitPreferences) -> String {
+        guard let pace = paceTime(metersPerSecond: metersPerSecond, activity: activity, units: units) else { return "–" }
+        return "\(pace) \(units.paceUnitSymbol(for: activity))"
+    }
+
+    /// Pace without its unit, for chart axes.
+    static func paceTime(metersPerSecond: Double, activity: ActivityKind, units: UnitPreferences) -> String? {
+        units.paceSeconds(metersPerSecond: metersPerSecond, for: activity).map { duration($0.rounded()) }
+    }
+
+    /// Average speed over the time spent moving, as pace for the activity types that use it; `nil` without a distance.
+    static func averageSpeed(_ summary: WorkoutSummary, units: UnitPreferences) -> String? {
+        guard let meters = summary.distanceMeters, meters > 0, summary.activeDuration > 0 else { return nil }
+        let speed = meters / summary.activeDuration
+        return summary.kind.showsPace ? pace(metersPerSecond: speed, activity: summary.kind, units: units)
+            : self.speed(metersPerSecond: speed, units: units)
+    }
+
+    static func cadence(_ value: Double, activity: ActivityKind) -> String { "\(Int(value.rounded())) \(activity.cadenceUnitSymbol)" }
+
+    /// "Pace" for speed in the activity types that use it.
+    static func title(_ kind: MeasurementKind, activity: ActivityKind) -> String {
+        kind == .speed && activity.showsPace ? "Pace" : kind.displayName
+    }
+
+    static func value(_ value: Double, kind: MeasurementKind, activity: ActivityKind, units: UnitPreferences) -> String {
+        if kind == .speed, activity.showsPace { return pace(metersPerSecond: value, activity: activity, units: units) }
+        if kind == .cadence { return cadence(value, activity: activity) }
         let display = units.displayValue(value, for: kind)
         let digits = kind == .speed ? 1 : 0
         return "\(display.formatted(.number.precision(.fractionLength(digits)))) \(units.displayUnitSymbol(for: kind))"

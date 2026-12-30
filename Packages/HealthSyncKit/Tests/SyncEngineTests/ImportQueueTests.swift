@@ -89,6 +89,30 @@ final class FakeGarmin: GarminActivityService, @unchecked Sendable {
         return try FITActivity(measurements: [power, heartRate], route: route).fitData(sport: .cycling, isIndoor: activity.isIndoor)
     }
 
+    @Test func timeBetweenStoppingAndSavingCountsAsPaused() {
+        var activity = ride(1)
+        activity.duration = 1_000
+        activity.pausedDuration = 150
+        let pause = DateInterval(start: activity.start + 100, duration: 50)
+        let recording = FITActivity(measurements: [], route: [], pauses: [pause], stopped: activity.start + 900)
+        #expect(GarminImport.pauses(activity, recording: recording) == [pause, DateInterval(start: activity.start + 900, duration: 100)])
+        // Garmin's own totals agree with the file: nothing to add.
+        activity.pausedDuration = 50
+        #expect(GarminImport.pauses(activity, recording: recording) == [pause])
+    }
+
+    @Test func importingAndUploadingOneActivityCountsOnce() {
+        var transfer = ImportQueue.Transfer(created: .now, items: [
+            .init(action: .importGarmin(ride(1)), status: .imported), .init(action: .uploadStrava(UploadRequest(garmin: ride(1)))),
+            .init(action: .importGarmin(ride(2)), status: .imported),
+        ])
+        #expect(transfer.activityCount == 2)
+        // The first still has to upload.
+        #expect(transfer.finishedActivityCount == 1)
+        transfer.items[1].status = .imported
+        #expect(transfer.finishedActivityCount == 2)
+    }
+
     func makeQueue(_ garmin: FakeGarmin, _ store: InMemoryWorkoutStore, file: URL? = nil) -> ImportQueue {
         ImportQueue(service: garmin, writer: store, staging: staging, fileURL: file)
     }

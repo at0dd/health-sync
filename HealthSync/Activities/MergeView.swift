@@ -126,7 +126,7 @@ struct MergeView: View {
     private func details(_ record: ActivityRecord) -> String {
         if let failure = failures[record.id] { return failure }
         let summary = record.summary
-        var parts = [summary.start.formatted(date: .omitted, time: .shortened), Format.duration(summary.duration)]
+        var parts = [summary.start.formatted(date: .omitted, time: .shortened), Format.duration(summary.activeDuration)]
         if let meters = summary.distanceMeters, meters > 0 { parts.append(Format.distance(meters: meters, units: model.units)) }
         return parts.joined(separator: " · ")
     }
@@ -137,7 +137,7 @@ struct MergeView: View {
         guard let loaded = data[record.id] else { return label }
         switch part {
         case .totals:
-            var text = "\(label) · \(Format.duration(loaded.summary.duration))"
+            var text = "\(label) · \(Format.duration(loaded.summary.activeDuration))"
             if let meters = loaded.summary.distanceMeters, meters > 0 { text += " · " + Format.distance(meters: meters, units: model.units) }
             return text
         case .route:
@@ -145,7 +145,7 @@ struct MergeView: View {
         default:
             guard let kind = part.measurementKind,
                   let average = loaded.measurements.first(where: { $0.kind == kind })?.average else { return label }
-            return "\(label) · avg \(Format.value(average, kind: kind, units: model.units))"
+            return "\(label) · avg \(Format.value(average, kind: kind, activity: loaded.summary.kind, units: model.units))"
         }
     }
 

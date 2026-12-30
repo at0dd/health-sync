@@ -13,6 +13,8 @@ extension ActivityKind {
         case .rowing: .blue
         case .paddling: .teal
         case .strength: .pink
+        case .yoga: .mint
+        case .hiit: .red
         case .other: .indigo
         }
     }

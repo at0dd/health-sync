@@ -6,10 +6,16 @@ import Foundation
 public struct FITActivity: Sendable, Hashable {
     public var measurements: [MeasurementSeries]
     public var route: [RoutePoint]
+    /// When the timer was stopped and started again, by hand or by auto-pause.
+    public var pauses: [DateInterval]
+    /// When the timer stopped for good.
+    public var stopped: Date?
 
-    public init(measurements: [MeasurementSeries], route: [RoutePoint]) {
+    public init(measurements: [MeasurementSeries], route: [RoutePoint], pauses: [DateInterval] = [], stopped: Date? = nil) {
         self.measurements = measurements
         self.route = route
+        self.pauses = pauses
+        self.stopped = stopped
     }
 
     public enum ReadError: Error, LocalizedError {
@@ -30,6 +36,10 @@ public struct FITActivity: Sendable, Hashable {
         decoder.addMesgListener(listener)
         try decoder.read()
 
+        // Foot sports count one foot's steps, with the odd half kept separately.
+        let sport = listener.fitMessages.sessionMesgs.first?.getSport()
+        let countsOneFoot = sport.map { [.running, .walking, .hiking].contains($0) } ?? false
+
         var samples: [MeasurementKind: [MeasurementSample]] = [:]
         var route: [RoutePoint] = []
         for record in listener.fitMessages.recordMesgs {
@@ -40,7 +50,9 @@ public struct FITActivity: Sendable, Hashable {
             let altitude = record.getEnhancedAltitude() ?? record.getAltitude()
             add(.heartRate, record.getHeartRate().map(Double.init))
             add(.power, record.getPower().map(Double.init))
-            add(.cadence, record.getCadence().map(Double.init))
+            add(.cadence, record.getCadence().map {
+                countsOneFoot ? (Double($0) + (record.getFractionalCadence() ?? 0)) * 2 : Double($0)
+            })
             add(.speed, record.getEnhancedSpeed() ?? record.getSpeed())
             add(.altitude, altitude)
             if let lat = record.getPositionLat(), let long = record.getPositionLong() {
@@ -56,6 +68,16 @@ public struct FITActivity: Sendable, Hashable {
             samples[kind].map { MeasurementSeries(kind: kind, samples: $0) }
         }
         self.route = route.sorted { $0.date < $1.date }
+
+        let timerEvents = listener.fitMessages.eventMesgs.compactMap { event -> (date: Date, isStop: Bool)? in
+            guard event.getEvent() == .timer, let date = event.getTimestamp()?.date else { return nil }
+            switch event.getEventType() {
+            case .start: return (date, false)
+            case .stop, .stopAll, .stopDisable, .stopDisableAll: return (date, true)
+            default: return nil
+            }
+        }
+        (pauses, stopped) = Pauses.intervals(from: timerEvents)
     }
 
     /// Writes a FIT activity file: file ID, a timer start event, one record per second with every
@@ -64,7 +86,7 @@ public struct FITActivity: Sendable, Hashable {
     /// also how generated test and sample data are made.
     /// - Parameter distanceMeters: the total to scale the running distance to, e.g. Apple Health's.
     public func fitData(sport: ActivityKind, isIndoor: Bool, distanceMeters: Double? = nil,
-                        activeEnergyKilocalories: Double? = nil) throws -> Data {
+                        activeEnergyKilocalories: Double? = nil, elevationGainMeters: Double? = nil) throws -> Data {
         // FIT keeps whole seconds, so samples within the same second share a record.
         func second(_ date: Date) -> Date { Date(timeIntervalSince1970: date.timeIntervalSince1970.rounded(.down)) }
         var byDate: [Date: RecordMesg] = [:]
@@ -82,7 +104,10 @@ public struct FITActivity: Sendable, Hashable {
                 switch series.kind {
                 case .heartRate: try record.setHeartRate(UInt8(clamping: Int(sample.value.rounded())))
                 case .power: try record.setPower(UInt16(clamping: Int(sample.value.rounded())))
-                case .cadence: try record.setCadence(UInt8(clamping: Int(sample.value.rounded())))
+                case .cadence:
+                    let halves = sport.countsSteps ? sample.value / 2 : sample.value.rounded()
+                    try record.setCadence(UInt8(clamping: Int(halves)))
+                    if sport.countsSteps { try record.setFractionalCadence(halves - halves.rounded(.down)) }
                 case .speed: try record.setEnhancedSpeed(sample.value)
                 case .altitude: try record.setEnhancedAltitude(sample.value)
                 }
@@ -101,9 +126,10 @@ public struct FITActivity: Sendable, Hashable {
         let dates = byDate.keys.sorted()
         guard let first = dates.first, let last = dates.last else { throw ReadError.notFIT }
         let elapsed = last.timeIntervalSince(first)
+        let pauses = Pauses.clipped(self.pauses, from: first, to: last)
+        let timerTime = elapsed - pauses.reduce(0) { $0 + $1.duration }
         let totalDistance = distanceMeters ?? distances.last?.meters
-        let fitSport: Sport = sport == .cycling ? .cycling : .generic
-        let subSport: SubSport = sport == .cycling ? (isIndoor ? .indoorCycling : .road) : .generic
+        let (fitSport, subSport) = Self.fitSport(for: sport, isIndoor: isIndoor)
 
         let fileID = FileIdMesg()
         try fileID.setType(.activity)
@@ -125,7 +151,7 @@ public struct FITActivity: Sendable, Hashable {
         try lap.setTimestamp(DateTime(date: last))
         try lap.setStartTime(DateTime(date: first))
         try lap.setTotalElapsedTime(elapsed)
-        try lap.setTotalTimerTime(elapsed)
+        try lap.setTotalTimerTime(timerTime)
         try lap.setSport(fitSport)
         try lap.setSubSport(subSport)
         if let totalDistance { try lap.setTotalDistance(totalDistance) }
@@ -136,7 +162,7 @@ public struct FITActivity: Sendable, Hashable {
         try session.setTimestamp(DateTime(date: last))
         try session.setStartTime(DateTime(date: first))
         try session.setTotalElapsedTime(elapsed)
-        try session.setTotalTimerTime(elapsed)
+        try session.setTotalTimerTime(timerTime)
         try session.setSport(fitSport)
         try session.setSubSport(subSport)
         try session.setFirstLapIndex(0)
@@ -144,9 +170,14 @@ public struct FITActivity: Sendable, Hashable {
         if let totalDistance { try session.setTotalDistance(totalDistance) }
         if let activeEnergyKilocalories { try session.setTotalCalories(UInt16(clamping: Int(activeEnergyKilocalories.rounded()))) }
 
+        if let elevationGainMeters {
+            try lap.setTotalAscent(UInt16(clamping: Int(elevationGainMeters.rounded())))
+            try session.setTotalAscent(UInt16(clamping: Int(elevationGainMeters.rounded())))
+        }
+
         let activity = ActivityMesg()
         try activity.setTimestamp(DateTime(date: last))
-        try activity.setTotalTimerTime(elapsed)
+        try activity.setTotalTimerTime(timerTime)
         try activity.setNumSessions(1)
         try activity.setType(.manual)
         try activity.setEvent(.activity)
@@ -155,12 +186,38 @@ public struct FITActivity: Sendable, Hashable {
         let encoder = Encoder()
         encoder.write(mesg: fileID)
         encoder.write(mesg: try event(.start, at: first))
-        encoder.write(mesgs: dates.map { byDate[$0]! })
+        // Messages go in the order they happened, so each pause's events sit between the records around it.
+        var timerEvents = try pauses.flatMap { [($0.start, try event(.stop, at: $0.start)), ($0.end, try event(.start, at: $0.end))] }[...]
+        for date in dates {
+            while let next = timerEvents.first, next.0 <= date {
+                encoder.write(mesg: next.1)
+                timerEvents.removeFirst()
+            }
+            encoder.write(mesg: byDate[date]!)
+        }
+        for (_, event) in timerEvents { encoder.write(mesg: event) }
         encoder.write(mesg: try event(.stopAll, at: last))
         encoder.write(mesg: lap)
         encoder.write(mesg: session)
         encoder.write(mesg: activity)
         return encoder.close()
+    }
+
+    /// FIT's sport and sub-sport for an activity type, which Strava names the uploaded Activity's type from.
+    static func fitSport(for kind: ActivityKind, isIndoor: Bool) -> (Sport, SubSport) {
+        switch kind {
+        case .cycling: (.cycling, isIndoor ? .indoorCycling : .road)
+        case .running: (.running, isIndoor ? .treadmill : .generic)
+        case .walking: (.walking, isIndoor ? .indoorWalking : .generic)
+        case .hiking: (.hiking, .generic)
+        case .swimming: (.swimming, isIndoor ? .lapSwimming : .openWater)
+        case .rowing: (.rowing, isIndoor ? .indoorRowing : .generic)
+        case .paddling: (.paddling, .generic)
+        case .strength: (.training, .strengthTraining)
+        case .yoga: (.training, .yoga)
+        case .hiit: (.hiit, .hiit)
+        case .other: (.generic, .generic)
+        }
     }
 
     /// Distance covered so far at each moment: from speed when there is any, else along the route,
@@ -199,13 +256,16 @@ public struct FITActivity: Sendable, Hashable {
     }
 
     /// The totals a FIT activity file's session gives, for checks.
-    static func sessionTotals(fitData data: Data) throws -> (distance: Double?, calories: Int?, isIndoor: Bool, laps: Int, recordDistance: Double?) {
+    static func sessionTotals(fitData data: Data) throws -> (distance: Double?, calories: Int?, isIndoor: Bool, laps: Int, recordDistance: Double?, sport: UInt8?, subSport: UInt8?,
+                                                             timerTime: Double?, ascent: Int?) {
         let decoder = Decoder(stream: FITSwiftSDK.InputStream(data: data))
         let listener = FitListener()
         decoder.addMesgListener(listener)
         try decoder.read()
         let session = listener.fitMessages.sessionMesgs.first
         return (session?.getTotalDistance(), session?.getTotalCalories().map(Int.init), session?.getSubSport() == .indoorCycling,
-                listener.fitMessages.lapMesgs.count, listener.fitMessages.recordMesgs.last?.getDistance())
+                listener.fitMessages.lapMesgs.count, listener.fitMessages.recordMesgs.last?.getDistance(),
+                session?.getSport()?.rawValue, session?.getSubSport()?.rawValue,
+                session?.getTotalTimerTime(), session?.getTotalAscent().map(Int.init))
     }
 }

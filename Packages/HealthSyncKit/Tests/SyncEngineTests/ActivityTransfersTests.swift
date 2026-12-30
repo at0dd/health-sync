@@ -54,9 +54,14 @@ import Testing
         #expect(ActivityTransfers.uploadToStrava(Activity(records: [.workout(workout(.healthSync, sync: "strava:70"))])).isEmpty)
     }
 
-    @Test func otherTypesCantBeSaved() {
+    @Test func otherSportsCanBeSaved() {
         let hike = GarminActivity(id: 8, name: "Hike", typeKey: "hiking", start: start, duration: 3_600)
-        #expect(ActivityTransfers.saveToAppleHealth(Activity(records: [.garmin(hike)])) == nil)
-        #expect(ActivityTransfers.uploadToStrava(Activity(records: [.garmin(hike)])).isEmpty)
+        #expect(ActivityTransfers.saveToAppleHealth(Activity(records: [.garmin(hike)])) == .importGarmin(hike))
+    }
+
+    @Test func unknownTypesCantBeSaved() {
+        let pilates = GarminActivity(id: 8, name: "Pilates", typeKey: "pilates", start: start, duration: 3_600)
+        #expect(ActivityTransfers.saveToAppleHealth(Activity(records: [.garmin(pilates)])) == nil)
+        #expect(ActivityTransfers.uploadToStrava(Activity(records: [.garmin(pilates)])).isEmpty)
     }
 }

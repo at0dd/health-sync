@@ -17,6 +17,9 @@ public struct GarminActivity: Codable, Sendable, Hashable, Identifiable {
     public var averagePowerWatts: Double?
     public var maximumPowerWatts: Double?
     public var averageCadence: Double?
+    /// Elapsed time minus Garmin's timer time.
+    public var pausedDuration: TimeInterval?
+    public var elevationGainMeters: Double?
 
     public init(
         id: Int64,
@@ -30,7 +33,9 @@ public struct GarminActivity: Codable, Sendable, Hashable, Identifiable {
         maximumHeartRate: Double? = nil,
         averagePowerWatts: Double? = nil,
         maximumPowerWatts: Double? = nil,
-        averageCadence: Double? = nil
+        averageCadence: Double? = nil,
+        pausedDuration: TimeInterval? = nil,
+        elevationGainMeters: Double? = nil
     ) {
         self.id = id
         self.name = name
@@ -44,6 +49,8 @@ public struct GarminActivity: Codable, Sendable, Hashable, Identifiable {
         self.averagePowerWatts = averagePowerWatts
         self.maximumPowerWatts = maximumPowerWatts
         self.averageCadence = averageCadence
+        self.pausedDuration = pausedDuration
+        self.elevationGainMeters = elevationGainMeters
     }
 
     public var end: Date { start.addingTimeInterval(duration) }
@@ -51,17 +58,17 @@ public struct GarminActivity: Codable, Sendable, Hashable, Identifiable {
     public var syncIdentifier: String { "garmin:\(id)" }
     public var kind: ActivityKind { ActivityKind(garminTypeKey: typeKey) }
     public var isIndoor: Bool {
-        ["indoor", "virtual", "treadmill", "lap_swimming", "strength", "elliptical", "stair"].contains { typeKey.contains($0) }
+        ["indoor", "virtual", "treadmill", "lap_swimming", "strength", "elliptical", "stair", "yoga", "hiit"].contains { typeKey.contains($0) }
     }
-    /// Only cycling can be imported for now (docs/design.md › Activity types).
-    public var isImportable: Bool { kind == .cycling }
+    /// Every named type can be imported (docs/design.md › Activity types).
+    public var isImportable: Bool { kind.isImportable }
 
-    /// "indoor_cycling" → "Indoor Cycling", "road_biking" → "Road Cycling".
+    /// "indoor_cycling" → "Indoor Cycling", "road_biking" → "Road Cycling", "hiit" → "HIIT".
     public var typeName: String {
         typeKey
             .replacingOccurrences(of: "biking", with: "cycling")
             .split(separator: "_")
-            .map { $0.prefix(1).uppercased() + $0.dropFirst() }
+            .map { $0 == "hiit" ? "HIIT" : $0.prefix(1).uppercased() + $0.dropFirst() }
             .joined(separator: " ")
     }
 
@@ -73,7 +80,8 @@ public struct GarminActivity: Codable, Sendable, Hashable, Identifiable {
             distanceMeters: distanceMeters, activeEnergyKilocalories: activeEnergyKilocalories,
             averageHeartRate: averageHeartRate, maximumHeartRate: maximumHeartRate,
             averagePowerWatts: averagePowerWatts, maximumPowerWatts: maximumPowerWatts,
-            averageCadence: averageCadence, syncIdentifier: syncIdentifier
+            averageCadence: averageCadence, pausedDuration: pausedDuration,
+            elevationGainMeters: elevationGainMeters, syncIdentifier: syncIdentifier
         )
     }
 }
@@ -89,7 +97,7 @@ extension ActivityKind {
         let key = key.lowercased()
         if ["cycling", "biking", "bike", "virtual_ride", "cyclocross"].contains(where: key.contains) {
             self = .cycling
-        } else if key.contains("running") {
+        } else if key.contains("running") || key.hasSuffix("_run") {
             self = .running
         } else if key.contains("walking") {
             self = .walking
@@ -103,6 +111,10 @@ extension ActivityKind {
             self = .paddling
         } else if key.contains("strength") {
             self = .strength
+        } else if key.contains("yoga") {
+            self = .yoga
+        } else if key.contains("hiit") {
+            self = .hiit
         } else {
             self = .other
         }

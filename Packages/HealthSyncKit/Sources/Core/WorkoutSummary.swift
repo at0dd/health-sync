@@ -36,7 +36,12 @@ public struct WorkoutSummary: Codable, Sendable, Hashable, Identifiable {
     public var maximumHeartRate: Double?
     public var averagePowerWatts: Double?
     public var maximumPowerWatts: Double?
+    /// In the activity type's unit: steps, strokes or revolutions a minute (`ActivityKind.cadenceUnitSymbol`).
     public var averageCadence: Double?
+    /// Time the timer was stopped between `start` and `end`, when known.
+    public var pausedDuration: TimeInterval?
+    /// Total climb.
+    public var elevationGainMeters: Double?
     /// Apple Health's `HKMetadataKeySyncIdentifier`: "garmin:<activity ID>" on Workouts HealthSync imported,
     /// and on a Garmin Activity's own Summary, so the two are always recognised as the same Activity.
     public var syncIdentifier: String?
@@ -58,6 +63,8 @@ public struct WorkoutSummary: Codable, Sendable, Hashable, Identifiable {
         averagePowerWatts: Double? = nil,
         maximumPowerWatts: Double? = nil,
         averageCadence: Double? = nil,
+        pausedDuration: TimeInterval? = nil,
+        elevationGainMeters: Double? = nil,
         syncIdentifier: String? = nil,
         isMerge: Bool = false
     ) {
@@ -75,9 +82,15 @@ public struct WorkoutSummary: Codable, Sendable, Hashable, Identifiable {
         self.averagePowerWatts = averagePowerWatts
         self.maximumPowerWatts = maximumPowerWatts
         self.averageCadence = averageCadence
+        self.pausedDuration = pausedDuration
+        self.elevationGainMeters = elevationGainMeters
         self.syncIdentifier = syncIdentifier
         self.isMerge = isMerge
     }
 
+    /// Time spent moving or exercising: what's shown as the duration, and what average speed and pace use.
+    public var activeDuration: TimeInterval { max(duration - (pausedDuration ?? 0), 0) }
+
+    /// From start to end, pauses included. Duplicate Groups compare this.
     public var duration: TimeInterval { end.timeIntervalSince(start) }
 }

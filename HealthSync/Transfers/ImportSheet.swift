@@ -164,7 +164,7 @@ struct ImportPreviewView: View {
             if !preview.new.isEmpty && !preview.seesOtherAppsWorkouts {
                 Section {
                     Label {
-                        Text("HealthSync can't see any workouts from other apps in these dates. If Garmin Connect, RunGap or your Apple Watch saved these rides to Apple Health, they'll be imported twice. Check that HealthSync can read Workouts in **Settings › Privacy & Security › Health › HealthSync**.")
+                        Text("HealthSync can't see any workouts from other apps in these dates. If Garmin Connect, RunGap or your Apple Watch saved these activities to Apple Health, they'll be imported twice. Check that HealthSync can read Workouts in **Settings › Privacy & Security › Health › HealthSync**.")
                             .font(.subheadline)
                     } icon: {
                         Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
@@ -202,9 +202,9 @@ struct ImportPreviewView: View {
                         .disabled(missing == 0)
                 } footer: {
                     if missing == 0 {
-                        Text("Strava already has all of these rides.")
+                        Text("Strava already has all of these activities.")
                     } else {
-                        Text("Sends Garmin's original file of each selected ride Strava doesn't have yet\(onStrava.isEmpty ? "" : ". \(onStrava.count) of these \(onStrava.count == 1 ? "is" : "are") already on Strava and won't be uploaded again").")
+                        Text("Sends Garmin's original file of each selected activity Strava doesn't have yet\(onStrava.isEmpty ? "" : ". \(onStrava.count) of these \(onStrava.count == 1 ? "is" : "are") already on Strava and won't be uploaded again").")
                     }
                 }
             }
@@ -237,7 +237,7 @@ struct ImportPreviewView: View {
                 } header: {
                     Text("Merge with Apple Health · \(preview.duplicates.count)")
                 } footer: {
-                    Text("Another app already saved these. Merging saves one workout with Garmin's power and cadence. Tap a ride to choose where each part comes from. You delete the other app's copy afterwards, from the Cleanup Checklist in Transfers.")
+                    Text("Another app already saved these. Merging saves one workout with Garmin's power and cadence. Tap an activity to choose where each part comes from. You delete the other app's copy afterwards, from the Cleanup Checklist in Transfers.")
                 }
             }
             if !preview.skipped.isEmpty {
@@ -359,7 +359,7 @@ struct SummaryRow: View {
     private var details: String {
         var parts = [summary.start.formatted(date: .abbreviated, time: .shortened)]
         if let meters = summary.distanceMeters, meters > 0 { parts.append(Format.distance(meters: meters, units: units)) }
-        parts.append(Format.duration(summary.duration))
+        parts.append(Format.duration(summary.activeDuration))
         return parts.joined(separator: " · ")
     }
 }

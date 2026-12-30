@@ -32,7 +32,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Syncing")
                 } footer: {
-                    Text("Brings new Garmin rides into Apple Health and Strava by themselves.")
+                    Text("Brings new Garmin activities into Apple Health and Strava by themselves.")
                 }
 
                 Section {

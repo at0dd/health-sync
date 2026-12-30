@@ -10,6 +10,8 @@ public enum ActivityKind: String, CaseIterable, Codable, Sendable, Hashable {
     /// Stand-up paddleboarding, kayaking and canoeing: Apple Health's Paddle Sports.
     case paddling
     case strength
+    case yoga
+    case hiit
     case other
 
     public var displayName: String {
@@ -22,8 +24,26 @@ public enum ActivityKind: String, CaseIterable, Codable, Sendable, Hashable {
         case .rowing: "Rowing"
         case .paddling: "Paddling"
         case .strength: "Strength"
+        case .yoga: "Yoga"
+        case .hiit: "HIIT"
         case .other: "Other"
         }
+    }
+
+    /// Whether HealthSync can save this type to Apple Health. Other can't be: the Workout would lose its
+    /// real type (docs/design.md › Activity types).
+    public var isImportable: Bool { self != .other }
+
+    /// Speed is shown as pace: time per kilometre or mile, or per 100 m or yards for swimming.
+    public var showsPace: Bool { countsSteps || self == .swimming }
+
+    /// Cadence is steps a minute, counting both feet. Garmin's files and Strava count one foot, so it's
+    /// doubled where they're read.
+    public var countsSteps: Bool { [.running, .walking, .hiking].contains(self) }
+
+    /// Steps or strokes a minute, otherwise revolutions.
+    public var cadenceUnitSymbol: String {
+        countsSteps || [.swimming, .rowing, .paddling].contains(self) ? "spm" : "rpm"
     }
 
     /// SF Symbol name used when an Activity has no route to draw.
@@ -37,6 +57,8 @@ public enum ActivityKind: String, CaseIterable, Codable, Sendable, Hashable {
         case .rowing: "figure.rower"
         case .paddling: "oar.2.crossed"
         case .strength: "figure.strengthtraining.traditional"
+        case .yoga: "figure.yoga"
+        case .hiit: "figure.highintensity.intervaltraining"
         case .other: "figure.mixed.cardio"
         }
     }
