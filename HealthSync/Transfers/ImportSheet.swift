@@ -275,8 +275,8 @@ struct ImportPreviewView: View {
 
     /// "Import 3 and Merge 2", "Import 3 to Apple Health", "Merge 2", "Import 3 and Upload 2" or "Nothing Selected".
     private var buttonTitle: String {
-        let uploads = preview.map { uploads(in: $0).count } ?? 0
-        switch (selected.count, selectedMerges.count, uploads) {
+        let uploadCount = preview.map { uploads(in: $0).count } ?? 0
+        switch (selected.count, selectedMerges.count, uploadCount) {
         case (0, 0, _): return "Nothing Selected"
         case (let imports, 0, 0): return "Import \(imports) to Apple Health"
         case (0, let merges, _): return "Merge \(merges)"
