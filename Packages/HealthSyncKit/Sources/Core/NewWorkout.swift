@@ -8,6 +8,9 @@ public struct NewWorkout: Sendable, Hashable {
     public var end: Date
     public var distanceMeters: Double?
     public var activeEnergyKilocalories: Double?
+    public var elevationGainMeters: Double?
+    /// When the timer was stopped, oldest first. Apple Health leaves them out of the Workout's duration.
+    public var pauses: [DateInterval]
     /// Heart rate, power, cadence and speed. Elevation goes in the route, as Apple Health keeps it there.
     public var measurements: [MeasurementSeries]
     public var route: [RoutePoint]
@@ -24,6 +27,8 @@ public struct NewWorkout: Sendable, Hashable {
         end: Date,
         distanceMeters: Double? = nil,
         activeEnergyKilocalories: Double? = nil,
+        elevationGainMeters: Double? = nil,
+        pauses: [DateInterval] = [],
         measurements: [MeasurementSeries],
         route: [RoutePoint],
         syncIdentifier: String,
@@ -36,6 +41,8 @@ public struct NewWorkout: Sendable, Hashable {
         self.end = end
         self.distanceMeters = distanceMeters
         self.activeEnergyKilocalories = activeEnergyKilocalories
+        self.elevationGainMeters = elevationGainMeters
+        self.pauses = Pauses.clipped(pauses, from: start, to: end)
         self.measurements = measurements
         self.route = route
         self.syncIdentifier = syncIdentifier

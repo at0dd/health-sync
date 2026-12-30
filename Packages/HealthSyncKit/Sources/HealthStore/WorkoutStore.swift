@@ -37,6 +37,9 @@ public protocol WorkoutStore: Sendable {
     /// The Workout's route, or an empty array for workouts without one.
     func route(for workoutID: UUID) async throws -> [RoutePoint]
 
+    /// When the Workout was paused, oldest first.
+    func pauses(for workoutID: UUID) async throws -> [DateInterval]
+
     func unitPreferences() async throws -> UnitPreferences
 
     /// Yields whenever Workouts are added or deleted in Apple Health.

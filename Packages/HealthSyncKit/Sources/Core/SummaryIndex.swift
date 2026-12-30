@@ -21,6 +21,9 @@ public actor SummaryIndex<Item: IndexedActivity> {
         public var activities: [Item] = []
         /// The start of the span fetched so far; `nil` before the first Refresh.
         public var coveredFrom: Date?
+        /// Which fields the Activities were fetched with. An index saved by an earlier version lacks the newer
+        /// ones, so it's fetched again.
+        var format: Int? = 2
         /// True once there's nothing older left on Garmin.
         public var reachedEnd = false
 
@@ -59,7 +62,8 @@ public actor SummaryIndex<Item: IndexedActivity> {
         self.now = now
         snapshot = fileURL
             .flatMap { try? Data(contentsOf: $0) }
-            .flatMap { try? JSONDecoder().decode(Snapshot.self, from: $0) } ?? Snapshot()
+            .flatMap { try? JSONDecoder().decode(Snapshot.self, from: $0) }
+            .flatMap { $0.format == Snapshot().format ? $0 : nil } ?? Snapshot()
     }
 
     /// Fetches Activities that are new since the last Refresh (or the last 90 days, the first time).

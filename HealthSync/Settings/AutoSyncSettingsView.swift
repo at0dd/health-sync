@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Settings › Auto-Sync: the switch, the start date, and what else it does besides importing Garmin rides.
+/// Settings › Auto-Sync: the switch, the start date, and what else it does besides importing Garmin activities.
 struct AutoSyncSettingsView: View {
     @Environment(AutoSyncModel.self) private var autoSync
     @Environment(GarminConnection.self) private var garmin
@@ -11,39 +11,39 @@ struct AutoSyncSettingsView: View {
         @Bindable var autoSync = autoSync
         Form {
             Section {
-                Toggle("Auto-Sync", isOn: Binding(get: { autoSync.isOn }, set: setOn))
+                Toggle("Auto-Sync", isOn: Binding(get: { autoSync.isOn }, set: { setOn($0) }))
                     .disabled(!garmin.hasKey && strava.token == nil)
             } footer: {
                 if !garmin.hasKey && strava.token == nil {
                     Text("Connect Garmin or Strava first.")
                 } else {
-                    Text("Imports new Garmin rides into Apple Health when HealthSync opens, and when you tap Sync Now in Transfers. Each run shows in Transfers › History.")
+                    Text("Imports new Garmin activities into Apple Health when HealthSync opens, and when you tap Sync Now in Transfers. Each run shows in Transfers › History.")
                 }
             }
 
             if autoSync.isOn {
                 Section {
-                    DatePicker("Rides From", selection: $autoSync.since, in: ...Date.now, displayedComponents: .date)
+                    DatePicker("Activities From", selection: $autoSync.since, in: ...Date.now, displayedComponents: .date)
                 } footer: {
-                    Text("Earlier rides are left alone. To bring them in, use Import from Garmin in Transfers.")
+                    Text("Earlier activities are left alone. To bring them in, use Import from Garmin in Transfers.")
                 }
 
                 Section {
                     Toggle("Upload to Strava", isOn: $autoSync.uploadToStrava)
-                    Toggle("Import Strava-Only Rides", isOn: $autoSync.importStravaOnly)
+                    Toggle("Import Strava-Only Activities", isOn: $autoSync.importStravaOnly)
                 } header: {
                     Text("Strava")
                 } footer: {
                     if strava.token == nil {
                         Text("Connect Strava in Settings to use these.")
                     } else {
-                        Text("Uploads each new Garmin ride Strava doesn't have yet. Strava-only rides, such as from Zwift, are saved to Apple Health; rides that are on Garmin too always come from Garmin.")
+                        Text("Uploads each new Garmin activity Strava doesn't have yet. Strava-only activities, such as from Zwift, are saved to Apple Health; activities that are on Garmin too always come from Garmin.")
                     }
                 }
                 .disabled(strava.token == nil)
 
                 Section {
-                    Text("Rides another app already saved to Apple Health, such as Garmin Connect, are left for you to merge from Transfers.")
+                    Text("Activities another app already saved to Apple Health, such as Garmin Connect, are left for you to merge from Transfers.")
                         .foregroundStyle(.secondary)
                     if !BackgroundSync.isEnabled {
                         Text("Auto-Sync runs while HealthSync is open. It doesn't run in the background yet.")

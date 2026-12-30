@@ -25,7 +25,7 @@ import Testing
           "map":{"summary_polyline":"ignored"}},
          {"id":12,"name":"","sport_type":"Ride","start_date":"2026-12-02T08:00:00Z","elapsed_time":1800,
           "trainer":true,"distance":0,"average_watts":150,"device_watts":false},
-         {"id":13,"type":"Run","start_date":"2026-12-03T08:00:00Z","elapsed_time":1200}]
+         {"id":13,"type":"Run","start_date":"2026-12-03T08:00:00Z","elapsed_time":1200,"average_cadence":86.5,"total_elevation_gain":55}]
         """#
         let activities = try StravaClient.decodeActivities(Data(json.utf8))
         #expect(activities.map(\.id) == [11, 12, 13])
@@ -37,6 +37,18 @@ import Testing
         #expect(activities[1].averagePowerWatts == nil && activities[1].distanceMeters == nil && activities[1].isIndoor)
         // Older activities without sport_type fall back to type.
         #expect(activities[2].kind == .running && activities[2].name.isEmpty)
+        #expect(gravel.pausedDuration == 100 && gravel.averageCadence == 88)
+        // Strava counts one foot's steps.
+        #expect(activities[2].averageCadence == 173 && activities[2].elevationGainMeters == 55)
+    }
+
+    @Test func runningCadenceCountsBothFeet() throws {
+        let json = Data(#"{"time":{"data":[0,1]},"cadence":{"data":[85,86]}}"#.utf8)
+        func cadence(_ kind: ActivityKind) throws -> [Double]? {
+            try StravaClient.decodeRecording(json, start: .now, kind: kind).measurements.first?.samples.map(\.value)
+        }
+        #expect(try cadence(.running) == [170, 172])
+        #expect(try cadence(.cycling) == [85, 86])
     }
 
     @Test func listsByDayPageAfterPage() async throws {

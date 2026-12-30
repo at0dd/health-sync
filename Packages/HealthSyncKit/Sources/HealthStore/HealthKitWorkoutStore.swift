@@ -21,7 +21,10 @@ public final class HealthKitWorkoutStore: WorkoutStore {
         .heartRate: [HKQuantityType(.heartRate)],
         .power: [HKQuantityType(.cyclingPower), HKQuantityType(.runningPower)],
         .cadence: [HKQuantityType(.cyclingCadence)],
-        .speed: [HKQuantityType(.cyclingSpeed), HKQuantityType(.runningSpeed)],
+        .speed: [
+            HKQuantityType(.cyclingSpeed), HKQuantityType(.runningSpeed), HKQuantityType(.rowingSpeed),
+            HKQuantityType(.paddleSportsSpeed), HKQuantityType(.walkingSpeed),
+        ],
     ]
 
     private static let distanceTypes: [HKQuantityType] = [
@@ -29,6 +32,7 @@ public final class HealthKitWorkoutStore: WorkoutStore {
         HKQuantityType(.distanceWalkingRunning),
         HKQuantityType(.distanceSwimming),
         HKQuantityType(.distanceRowing),
+        HKQuantityType(.distancePaddleSports),
     ]
 
     static var readTypes: Set<HKObjectType> {
@@ -39,7 +43,26 @@ public final class HealthKitWorkoutStore: WorkoutStore {
     }
 
     public func requestReadAuthorization() async throws {
-        try await store.requestAuthorization(toShare: [], read: Self.readTypes)
+        guard !AskedHealthTypes().includes(share: [], read: Self.readTypes) else { return }
+        try await request(share: [], read: Self.readTypes)
+    }
+
+    /// Shows iOS's permission sheet. What's asked is remembered before the sheet appears: the request can fail,
+    /// or never finish when the app is closed with the sheet open, and it would then come back on every launch.
+    func request(share: Set<HKSampleType>, read: Set<HKObjectType>) async throws {
+        let asked = AskedHealthTypes()
+        asked.record(share: share, read: read)
+        do {
+            try await store.requestAuthorization(toShare: share, read: read)
+            asked.note(nil)
+        } catch let error as HKError where error.code == .errorDatabaseInaccessible {
+            // The iPhone is locked, so nothing was shown.
+            asked.forget(share: share, read: read)
+            throw WorkoutWriteError.healthLocked
+        } catch {
+            // Not an answer. What's missing shows in what HealthSync may save, which callers check next.
+            asked.note(error)
+        }
     }
 
     public func sourceApps() async throws -> [SourceApp] {
@@ -92,6 +115,23 @@ public final class HealthKitWorkoutStore: WorkoutStore {
     public func route(for workoutID: UUID) async throws -> [RoutePoint] {
         guard let workout = try await healthKitWorkout(id: workoutID) else { return [] }
         return try await route(of: workout)
+    }
+
+    public func pauses(for workoutID: UUID) async throws -> [DateInterval] {
+        guard let workout = try await healthKitWorkout(id: workoutID) else { return [] }
+        return Self.pauses(events: workout.workoutEvents ?? [], end: workout.endDate)
+    }
+
+    static func pauses(events: [HKWorkoutEvent], end: Date) -> [DateInterval] {
+        let (pauses, stopped) = Pauses.intervals(from: events.compactMap { event in
+            switch event.type {
+            case .pause: (event.dateInterval.start, true)
+            case .resume: (event.dateInterval.start, false)
+            default: nil
+            }
+        })
+        guard let stopped, stopped < end else { return pauses }
+        return pauses + [DateInterval(start: stopped, end: end)]
     }
 
     public func unitPreferences() async throws -> UnitPreferences {
@@ -166,7 +206,8 @@ public final class HealthKitWorkoutStore: WorkoutStore {
     /// Samples linked to the workout; if the Source App didn't link any, samples from the same app during the workout.
     private func samples(of type: HKQuantityType, during workout: HKWorkout) async throws -> [MeasurementSample] {
         let linked = try await seriesSamples(of: type, predicate: HKQuery.predicateForObjects(from: workout))
-        if !linked.isEmpty { return linked }
+        // Apple Watch records walking speed all day, so only a workout's own samples count.
+        if !linked.isEmpty || type == HKQuantityType(.walkingSpeed) { return linked }
         let duringWorkout = NSCompoundPredicate(andPredicateWithSubpredicates: [
             HKQuery.predicateForSamples(withStart: workout.startDate, end: workout.endDate, options: .strictStartDate),
             HKQuery.predicateForObjects(from: [workout.sourceRevision.source]),
@@ -223,6 +264,9 @@ public final class HealthKitWorkoutStore: WorkoutStore {
         let distance = distanceTypes.lazy.compactMap { workout.statistics(for: $0)?.sumQuantity() }.first
         let isIndoor = (workout.metadata?[HKMetadataKeyIndoorWorkout] as? Bool) ?? false
         let source = workout.sourceRevision.source
+        // Apple Health leaves pauses out of a Workout's duration.
+        let paused = workout.endDate.timeIntervalSince(workout.startDate) - workout.duration
+        let climb = workout.metadata?[HKMetadataKeyElevationAscended] as? HKQuantity
 
         return WorkoutSummary(
             id: workout.uuid,
@@ -239,6 +283,8 @@ public final class HealthKitWorkoutStore: WorkoutStore {
             averagePowerWatts: power?.averageQuantity()?.doubleValue(for: .watt()),
             maximumPowerWatts: power?.maximumQuantity()?.doubleValue(for: .watt()),
             averageCadence: statistics(.cyclingCadence)?.averageQuantity()?.doubleValue(for: bpm),
+            pausedDuration: paused >= 1 ? paused : nil,
+            elevationGainMeters: climb?.doubleValue(for: .meter()),
             syncIdentifier: workout.metadata?[HKMetadataKeySyncIdentifier] as? String,
             isMerge: (workout.metadata?[mergeMetadataKey] as? Bool) ?? false
         )

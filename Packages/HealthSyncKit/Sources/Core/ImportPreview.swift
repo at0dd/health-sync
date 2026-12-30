@@ -10,7 +10,7 @@ public struct ImportPreview: Sendable, Hashable {
         case alreadyQueued
         /// HealthSync already merged it with the other copies in Apple Health.
         case alreadyMerged
-        /// Only cycling can be imported for now.
+        /// HealthSync has no matching type for it (`ActivityKind.other`).
         case typeNotSupported(typeName: String)
 
         public var message: String {

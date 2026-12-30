@@ -48,25 +48,26 @@ import Testing
         let onGarmin = strava(4, dayOffset: 3)
         let queued = strava(5, dayOffset: 4)
         let run = strava(6, dayOffset: 5, sport: "Run")
+        let pilates = strava(7, dayOffset: 6, sport: "Pilates")
         let garmin = GarminActivity(id: 40, name: "", typeKey: "road_biking", start: onGarmin.start, duration: 3_600)
         let preview = StravaImportPreview(
-            strava: [new, inHealth, imported, onGarmin, queued, run],
+            strava: [new, inHealth, imported, onGarmin, queued, run, pilates],
             workouts: [workout(watch, dayOffset: 1), workout(.healthSync, dayOffset: 2, sync: "strava:3")],
             garmin: [garmin],
             queued: [5]
         )
-        #expect(preview.new == [new])
+        #expect(preview.new == [run, new])
         let reasons = Dictionary(uniqueKeysWithValues: preview.skipped.map { ($0.id, $0.reason) })
         #expect(reasons == [
             2: .inAppleHealth(sourceName: "Apple Watch"),
             3: .alreadyImported,
             4: .onGarmin,
             5: .alreadyQueued,
-            6: .typeNotSupported(typeName: "Run"),
+            7: .typeNotSupported(typeName: "Pilates"),
         ])
         #expect(preview.seesOtherAppsWorkouts)
         // Newest first.
-        #expect(preview.skipped.map(\.id) == [6, 5, 4, 3, 2])
+        #expect(preview.skipped.map(\.id) == [7, 5, 4, 3, 2])
     }
 
     @Test func importKeepsElevationInTheRouteAndDropsItIndoors() {

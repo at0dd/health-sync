@@ -2,7 +2,7 @@ import Core
 import SwiftUI
 import SyncEngine
 
-/// The rides in one Transfer: which were saved to Apple Health or uploaded to Strava, and why any couldn't be.
+/// The activities in one Transfer: which were saved to Apple Health or uploaded to Strava, and why any couldn't be.
 struct TransferDetailView: View {
     let transferID: UUID
     @Environment(ImportModel.self) private var imports
@@ -100,7 +100,7 @@ struct TransferDetailView: View {
     }
 }
 
-/// An uploaded ride, opening its Strava Activity.
+/// An uploaded activity, opening its Strava Activity.
 private struct UploadedRow: View {
     let item: ImportQueue.Item
     let units: UnitPreferences
@@ -127,7 +127,7 @@ private struct UploadedRow: View {
         VStack(alignment: .leading, spacing: 2) {
             SummaryRow(title: item.title, summary: item.summary, units: units)
             if item.wasOnStrava == true {
-                Text("Strava already had this ride, so no copy was made")
+                Text("Strava already had this activity, so no copy was made")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

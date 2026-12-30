@@ -263,9 +263,9 @@ struct ActivityDetailView: View {
                 return ComparisonChart.Line(id: record.id, label: RecordStyle.label(record), color: color(record), chart: chart)
             }
             if isComparing {
-                ComparisonChart(kind: kind, lines: lines, start: start, units: model.units, selectedDate: $selectedDate)
+                ComparisonChart(kind: kind, lines: lines, start: start, activity: current.summary.kind, units: model.units, selectedDate: $selectedDate)
             } else if let line = lines.first {
-                MeasurementChart(chart: line.chart, start: start, units: model.units, selectedDate: $selectedDate)
+                MeasurementChart(chart: line.chart, start: start, activity: current.summary.kind, units: model.units, selectedDate: $selectedDate)
             }
         }
     }
@@ -319,13 +319,14 @@ private struct ComparisonChart: View {
     let kind: MeasurementKind
     let lines: [Line]
     let start: Date
+    let activity: ActivityKind
     let units: UnitPreferences
     @Binding var selectedDate: Date?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline) {
-                Text(kind.displayName).font(.headline)
+                Text(Format.title(kind, activity: activity)).font(.headline)
                 Spacer()
                 Text(selectedDate.map { Format.duration($0.timeIntervalSince(start)) } ?? "Avg")
                     .font(.caption.monospacedDigit())
@@ -335,7 +336,7 @@ private struct ComparisonChart: View {
                 ForEach(lines) { line in
                     HStack(spacing: 5) {
                         Circle().fill(line.color).frame(width: 8, height: 8)
-                        Text(value(for: line).map { Format.value($0, kind: kind, units: units) } ?? "–")
+                        Text(value(for: line).map { Format.value($0, kind: kind, activity: activity, units: units) } ?? "–")
                             .font(.subheadline.monospacedDigit())
                     }
                     .accessibilityElement(children: .combine)
@@ -347,7 +348,7 @@ private struct ComparisonChart: View {
                     ForEach(line.chart.points, id: \.date) { sample in
                         LineMark(
                             x: .value("Time", sample.date),
-                            y: .value(kind.displayName, units.displayValue(sample.value, for: kind)),
+                            y: .value(kind.displayName, kind.plotted(sample.value, activity: activity, units: units)),
                             series: .value("Source", line.label)
                         )
                         .foregroundStyle(line.color)
@@ -360,6 +361,7 @@ private struct ComparisonChart: View {
                 }
             }
             .chartXSelection(value: $selectedDate)
+            .paceAxis(kind == .speed && activity.showsPace, activity: activity, units: units)
             .chartXAxis {
                 AxisMarks(values: .automatic(desiredCount: 4)) { value in
                     AxisGridLine()
@@ -397,15 +399,17 @@ private struct ComparisonTable: View {
     private var rows: [Row] {
         [
             Row(title: "Start") { $0.start.formatted(date: .omitted, time: .shortened) },
-            Row(title: "Duration") { Format.duration($0.duration) },
+            Row(title: "Duration") { Format.duration($0.activeDuration) },
+            Row(title: "Elapsed") { ($0.pausedDuration ?? 0) >= 1 ? Format.duration($0.duration) : nil },
             Row(title: "Distance") { s in s.distanceMeters.flatMap { $0 > 0 ? Format.distance(meters: $0, units: units) : nil } },
-            Row(title: "Avg Speed") { s in s.distanceMeters.flatMap { $0 > 0 && s.duration > 0 ? Format.speed(metersPerSecond: $0 / s.duration, units: units) : nil } },
+            Row(title: records.contains { summary($0).kind.showsPace } ? "Avg Pace" : "Avg Speed") { Format.averageSpeed($0, units: units) },
+            Row(title: "Elevation Gain") { $0.elevationGainMeters.map { Format.value($0, kind: .altitude, activity: .other, units: units) } },
             Row(title: "Energy") { $0.activeEnergyKilocalories.map { Format.energy(kilocalories: $0, units: units) } },
             Row(title: "Avg Heart Rate") { $0.averageHeartRate.map { "\(Int($0.rounded())) bpm" } },
             Row(title: "Max Heart Rate") { $0.maximumHeartRate.map { "\(Int($0.rounded())) bpm" } },
             Row(title: "Avg Power") { $0.averagePowerWatts.map { "\(Int($0.rounded())) W" } },
             Row(title: "Max Power") { $0.maximumPowerWatts.map { "\(Int($0.rounded())) W" } },
-            Row(title: "Avg Cadence") { $0.averageCadence.map { "\(Int($0.rounded())) rpm" } },
+            Row(title: "Avg Cadence") { s in s.averageCadence.map { Format.cadence($0, activity: s.kind) } },
         ]
     }
 
@@ -511,16 +515,47 @@ nonisolated private extension MeasurementKind {
     }
 }
 
+private extension MeasurementKind {
+    /// The height drawn on a chart. Pace is drawn as speed, so faster is higher and standing still is zero;
+    /// `paceAxis` labels it.
+    func plotted(_ value: Double, activity: ActivityKind, units: UnitPreferences) -> Double {
+        self == .speed && activity.showsPace ? value : units.displayValue(value, for: self)
+    }
+}
+
+private extension View {
+    /// Labels a chart of speeds in metres per second with paces.
+    @ViewBuilder func paceAxis(_ shown: Bool, activity: ActivityKind, units: UnitPreferences) -> some View {
+        if shown {
+            chartYAxis {
+                AxisMarks(values: .automatic(desiredCount: 4)) { value in
+                    AxisGridLine()
+                    AxisValueLabel {
+                        if let speed = value.as(Double.self),
+                           let pace = Format.paceTime(metersPerSecond: speed, activity: activity, units: units) { Text(pace) }
+                    }
+                }
+            }
+        } else {
+            self
+        }
+    }
+}
+
 private struct SummaryGrid: View {
     let workout: WorkoutSummary
     let units: UnitPreferences
 
     var body: some View {
         LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], alignment: .leading, spacing: 16) {
-            stat("Duration", Format.duration(workout.duration))
+            stat("Duration", Format.duration(workout.activeDuration))
+            if (workout.pausedDuration ?? 0) >= 1 { stat("Elapsed", Format.duration(workout.duration)) }
             if let meters = workout.distanceMeters, meters > 0 {
                 stat("Distance", Format.distance(meters: meters, units: units))
-                stat("Avg Speed", Format.speed(metersPerSecond: meters / workout.duration, units: units))
+            }
+            if let speed = Format.averageSpeed(workout, units: units) { stat(workout.kind.showsPace ? "Avg Pace" : "Avg Speed", speed) }
+            if let climb = workout.elevationGainMeters {
+                stat("Elevation Gain", Format.value(climb, kind: .altitude, activity: workout.kind, units: units))
             }
             if let energy = workout.activeEnergyKilocalories {
                 stat("Active Energy", Format.energy(kilocalories: energy, units: units))
@@ -529,7 +564,7 @@ private struct SummaryGrid: View {
             if let maximum = workout.maximumHeartRate { stat("Max Heart Rate", "\(Int(maximum.rounded())) bpm") }
             if let average = workout.averagePowerWatts { stat("Avg Power", "\(Int(average.rounded())) W") }
             if let maximum = workout.maximumPowerWatts { stat("Max Power", "\(Int(maximum.rounded())) W") }
-            if let cadence = workout.averageCadence { stat("Avg Cadence", "\(Int(cadence.rounded())) rpm") }
+            if let cadence = workout.averageCadence { stat("Avg Cadence", Format.cadence(cadence, activity: workout.kind)) }
         }
     }
 
@@ -565,6 +600,7 @@ private struct RouteMap: View {
 private struct MeasurementChart: View {
     let chart: ChartData
     let start: Date
+    let activity: ActivityKind
     let units: UnitPreferences
     @Binding var selectedDate: Date?
 
@@ -573,20 +609,20 @@ private struct MeasurementChart: View {
         let selected = selectedDate.flatMap { chart.series.sample(nearest: $0) }
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline) {
-                Text(kind.displayName).font(.headline)
+                Text(Format.title(kind, activity: activity)).font(.headline)
                 Spacer()
                 if let selected {
-                    Text("\(Format.value(selected.value, kind: kind, units: units)) · \(Format.duration(selected.date.timeIntervalSince(start)))")
+                    Text("\(Format.value(selected.value, kind: kind, activity: activity, units: units)) · \(Format.duration(selected.date.timeIntervalSince(start)))")
                         .font(.subheadline.monospacedDigit())
                 } else if let average = chart.series.average {
-                    Text("Avg \(Format.value(average, kind: kind, units: units))")
+                    Text("Avg \(Format.value(average, kind: kind, activity: activity, units: units))")
                         .font(.subheadline.monospacedDigit())
                         .foregroundStyle(.secondary)
                 }
             }
             Chart {
                 ForEach(chart.points, id: \.date) { sample in
-                    let value = units.displayValue(sample.value, for: kind)
+                    let value = kind.plotted(sample.value, activity: activity, units: units)
                     AreaMark(x: .value("Time", sample.date), y: .value(kind.displayName, value))
                         .foregroundStyle(kind.color.opacity(0.15))
                     LineMark(x: .value("Time", sample.date), y: .value(kind.displayName, value))
@@ -599,6 +635,7 @@ private struct MeasurementChart: View {
                 }
             }
             .chartXSelection(value: $selectedDate)
+            .paceAxis(kind == .speed && activity.showsPace, activity: activity, units: units)
             .chartXAxis {
                 AxisMarks(values: .automatic(desiredCount: 4)) { value in
                     AxisGridLine()

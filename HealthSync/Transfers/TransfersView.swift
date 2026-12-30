@@ -57,7 +57,7 @@ struct TransfersView: View {
                         Button(TransferAction.importGarmin.title, systemImage: "arrow.down.circle") { importing = .importGarmin }
                             .disabled(imports.hasPending || garmin.activityService() == nil)
                     } else {
-                        Text("Connect Garmin to import your rides into Apple Health with power and cadence.")
+                        Text("Connect Garmin to import your activities into Apple Health with power and cadence.")
                             .foregroundStyle(.secondary)
                         Button("Connect Garmin", systemImage: "link") { router.openGarminSettings() }
                     }
@@ -75,7 +75,7 @@ struct TransfersView: View {
                         Button(TransferAction.uploadStrava.title, systemImage: "arrow.up.circle") { importing = .uploadStrava }
                             .disabled(imports.hasPending || strava.activityService() == nil)
                     } else {
-                        Text("Connect Strava to upload your rides there, and to import rides that are only on Strava into Apple Health.")
+                        Text("Connect Strava to upload your activities there, and to import activities that are only on Strava into Apple Health.")
                             .foregroundStyle(.secondary)
                         Button("Connect Strava", systemImage: "link") { router.openStravaSettings() }
                     }
@@ -83,7 +83,7 @@ struct TransfersView: View {
                     Text("Strava")
                 } footer: {
                     if strava.token != nil && !imports.hasPending {
-                        Text("Import brings rides recorded only on Strava, such as on Zwift, into Apple Health. Upload sends HealthSync's rides that Strava doesn't have yet.")
+                        Text("Import brings activities recorded only on Strava, such as on Zwift, into Apple Health. Upload sends HealthSync's activities that Strava doesn't have yet.")
                     }
                 }
 
@@ -161,7 +161,7 @@ private struct TransferRow: View {
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                 if transfer.hasFailures {
-                    Text("\(transfer.failed.count) couldn't be \(transfer.failed.allSatisfy(\.isUpload) ? "uploaded" : transfer.failed.contains(where: \.isUpload) ? "finished" : "imported")")
+                    Text("\(Set(transfer.failed.map(\.activityID)).count) couldn't be \(transfer.failed.allSatisfy(\.isUpload) ? "uploaded" : transfer.failed.contains(where: \.isUpload) ? "finished" : "imported")")
                         .font(.subheadline)
                         .foregroundStyle(.orange)
                 }
@@ -181,16 +181,22 @@ private struct TransferRow: View {
         return "\(services.map(\.displayName).formatted(.list(type: .and))) → \(destination)"
     }
 
-    /// "2 imported · 1 merged · 2 uploaded · Dec 22 at 11:18 AM", starting with "Auto-Sync" when it queued them.
+    /// "2 activities · Dec 22 at 11:18 AM" when each went everywhere the title says, otherwise
+    /// "2 imported · 1 merged · 1 uploaded · Dec 22 at 11:18 AM"; starting with "Auto-Sync" when it queued them.
     private var summary: String {
         let merged = transfer.imported.filter(\.isMerge).count
         let uploaded = transfer.imported.filter(\.isUpload).count
         let imported = transfer.imported.count - merged - uploaded
         let onlyUploads = transfer.items.allSatisfy(\.isUpload)
         var parts: [String] = []
-        if imported > 0 || (merged == 0 && !onlyUploads) { parts.append("\(imported) imported") }
-        if merged > 0 { parts.append("\(merged) merged") }
-        if uploaded > 0 || onlyUploads { parts.append("\(uploaded) uploaded") }
+        let saved = Set(transfer.imported.filter { !$0.isUpload }.map(\.activityID))
+        if !saved.isEmpty, saved == Set(transfer.imported.filter(\.isUpload).map(\.activityID)) {
+            parts.append(saved.count == 1 ? "1 activity" : "\(saved.count) activities")
+        } else {
+            if imported > 0 || (merged == 0 && !onlyUploads) { parts.append("\(imported) imported") }
+            if merged > 0 { parts.append("\(merged) merged") }
+            if uploaded > 0 || onlyUploads { parts.append("\(uploaded) uploaded") }
+        }
         parts.append(transfer.created.formatted(date: .abbreviated, time: .shortened))
         if transfer.isAutoSync == true { parts.insert("Auto-Sync", at: 0) }
         return parts.joined(separator: " · ")
@@ -232,7 +238,7 @@ private struct ImportProgress: View {
         VStack(alignment: .leading, spacing: 10) {
             Text("\(verb) \(imports.finishedCount) of \(imports.total)")
                 .font(.headline)
-            ProgressView(value: Double(imports.finishedCount), total: Double(max(imports.total, 1)))
+            ProgressView(value: imports.progress)
             if let pause = imports.pause {
                 Label(pause.message, systemImage: "pause.circle.fill")
                     .font(.subheadline)
@@ -260,7 +266,7 @@ private struct ImportProgress: View {
         .confirmationDialog("\(stopTitle)?", isPresented: $confirmingCancel, titleVisibility: .visible) {
             Button(stopTitle, role: .destructive) { Task { await imports.cancel() } }
         } message: {
-            Text(onlyUploads ? "Rides already uploaded stay on Strava. The rest won't be uploaded."
+            Text(onlyUploads ? "Activities already uploaded stay on Strava. The rest won't be uploaded."
                  : "Activities already imported stay in Apple Health, and uploaded ones on Strava. The rest won't be transferred.")
         }
     }
@@ -285,7 +291,7 @@ struct GarminConnectSyncWarning: View {
             Label("Garmin Connect Is Still Saving Workouts", systemImage: "square.on.square.fill")
                 .font(.headline)
                 .foregroundStyle(.orange)
-            Text("HealthSync now saves your Garmin rides with power and cadence, so Garmin Connect's copies become duplicates. In the Garmin Connect app, open **More › Settings › Connected Apps › Apple Health** and turn off sharing of **activities**. Steps, sleep and other data can stay on.")
+            Text("HealthSync now saves your Garmin activities with power and cadence, so Garmin Connect's copies become duplicates. In the Garmin Connect app, open **More › Settings › Connected Apps › Apple Health** and turn off sharing of **activities**. Steps, sleep and other data can stay on.")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
         }

@@ -25,6 +25,9 @@ struct AppleHealthSettingsView: View {
                 }
                 .accessibilityElement(children: .combine)
                 LabeledContent("Routes", value: Self.label(write: access.routes))
+                if !(access.workouts && access.measurements && access.routes) {
+                    Button("Ask for Access Again") { Task { try? await imports.requestWriteAccess(.userAsked) } }
+                }
             } header: {
                 Text("Access")
             } footer: {

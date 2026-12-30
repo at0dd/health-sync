@@ -14,7 +14,7 @@ struct RootView: View {
         @Bindable var router = router
         if hasCompletedSetup {
             TabView(selection: $router.selectedTab) {
-                Tab("Activities", systemImage: "figure.outdoor.cycle", value: .activities) {
+                Tab("Activities", systemImage: "figure.run", value: .activities) {
                     ActivitiesView()
                 }
                 Tab("Transfers", systemImage: "arrow.left.arrow.right", value: AppRouter.Tab.transfers) {

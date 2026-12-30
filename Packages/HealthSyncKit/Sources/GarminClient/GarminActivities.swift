@@ -75,6 +75,9 @@ private struct ListedActivity: Decodable {
     var avgPower: Double?
     var maxPower: Double?
     var averageBikingCadenceInRevPerMinute: Double?
+    /// Both feet, unlike the files.
+    var averageRunningCadenceInStepsPerMinute: Double?
+    var elevationGain: Double?
 
     var activity: GarminActivity? {
         guard let start = beginTimestamp.map({ Date(timeIntervalSince1970: $0 / 1_000) }) ?? startTimeGMT.flatMap(Self.parseGMT)
@@ -91,7 +94,10 @@ private struct ListedActivity: Decodable {
             maximumHeartRate: maxHR,
             averagePowerWatts: avgPower,
             maximumPowerWatts: maxPower,
-            averageCadence: averageBikingCadenceInRevPerMinute
+            averageCadence: averageBikingCadenceInRevPerMinute ?? averageRunningCadenceInStepsPerMinute,
+            // `duration` is the timer's, so it stops during pauses.
+            pausedDuration: elapsedDuration.flatMap { elapsed in duration.map { max(elapsed - $0, 0) } },
+            elevationGainMeters: elevationGain.flatMap { $0 > 0 ? $0 : nil }
         )
     }
 

@@ -6,6 +6,7 @@ public actor InMemoryWorkoutStore: WorkoutStore {
     public private(set) var workoutsByID: [UUID: WorkoutSummary]
     private var measurementsByID: [UUID: [MeasurementSeries]]
     private var routesByID: [UUID: [RoutePoint]]
+    private var pausesByID: [UUID: [DateInterval]] = [:]
     private let preferences: UnitPreferences
     private var continuations: [UUID: AsyncStream<Void>.Continuation] = [:]
     /// Whether saving is allowed; tests turn it off to check what happens when the user says no.
@@ -63,6 +64,10 @@ public actor InMemoryWorkoutStore: WorkoutStore {
         routesByID[workoutID] ?? []
     }
 
+    public func pauses(for workoutID: UUID) async throws -> [DateInterval] {
+        pausesByID[workoutID] ?? []
+    }
+
     public func unitPreferences() async throws -> UnitPreferences { preferences }
 
     public nonisolated func changes() -> AsyncStream<Void> {
@@ -74,7 +79,8 @@ public actor InMemoryWorkoutStore: WorkoutStore {
     }
 
     /// Adds or replaces a Workout and notifies `changes()` listeners.
-    public func save(_ workout: WorkoutSummary, measurements: [MeasurementSeries] = [], route: [RoutePoint] = []) {
+    public func save(_ workout: WorkoutSummary, measurements: [MeasurementSeries] = [], route: [RoutePoint] = [], pauses: [DateInterval] = []) {
+        pausesByID[workout.id] = pauses
         workoutsByID[workout.id] = workout
         measurementsByID[workout.id] = measurements
         routesByID[workout.id] = route
@@ -88,6 +94,7 @@ public actor InMemoryWorkoutStore: WorkoutStore {
         workoutsByID[workoutID] = nil
         measurementsByID[workoutID] = nil
         routesByID[workoutID] = nil
+        pausesByID[workoutID] = nil
         continuations.values.forEach { $0.yield() }
     }
 
@@ -101,7 +108,7 @@ public actor InMemoryWorkoutStore: WorkoutStore {
 }
 
 extension InMemoryWorkoutStore: WorkoutWriter {
-    public func requestWriteAuthorization() async throws {}
+    public func requestWriteAuthorization(_ reason: WriteRequestReason) async throws {}
 
     public func canWriteWorkouts() async -> Bool { allowsWriting }
 
@@ -117,15 +124,17 @@ extension InMemoryWorkoutStore: WorkoutWriter {
         func series(_ kind: MeasurementKind) -> MeasurementSeries? { workout.measurements.first { $0.kind == kind } }
         let summary = WorkoutSummary(
             id: UUID(), kind: workout.kind,
-            typeName: workout.isIndoor ? "Indoor \(workout.kind.displayName)" : workout.kind.displayName,
+            typeName: workout.isIndoor && [.cycling, .running, .walking, .rowing].contains(workout.kind) ? "Indoor \(workout.kind.displayName)" : workout.kind.displayName,
             start: workout.start, end: workout.end, isIndoor: workout.isIndoor, source: .healthSync,
             distanceMeters: workout.distanceMeters, activeEnergyKilocalories: workout.activeEnergyKilocalories,
             averageHeartRate: series(.heartRate)?.average, maximumHeartRate: series(.heartRate)?.maximum,
             averagePowerWatts: series(.power)?.average, maximumPowerWatts: series(.power)?.maximum,
-            averageCadence: series(.cadence)?.average, syncIdentifier: workout.syncIdentifier,
+            averageCadence: series(.cadence)?.average,
+            pausedDuration: workout.pauses.isEmpty ? nil : workout.pauses.reduce(0) { $0 + $1.duration },
+            elevationGainMeters: workout.elevationGainMeters, syncIdentifier: workout.syncIdentifier,
             isMerge: workout.isMerge
         )
-        save(summary, measurements: workout.measurements, route: workout.route)
+        save(summary, measurements: workout.measurements, route: workout.route, pauses: workout.pauses)
     }
 
     public func deleteOwnWorkouts(_ ids: [UUID]) async throws {

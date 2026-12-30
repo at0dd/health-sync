@@ -70,8 +70,14 @@ final class ImportModel {
     var isReady: Bool { queue != nil }
     /// A Transfer in the history has rides that couldn't be imported.
     var hasFailures: Bool { state.hasFailures }
-    var total: Int { state.running.reduce(0) { $0 + $1.items.count } }
-    var finishedCount: Int { total - state.pending.count }
+    /// Activities in the running Transfers, however many steps each takes.
+    var total: Int { state.running.reduce(0) { $0 + $1.activityCount } }
+    var finishedCount: Int { state.running.reduce(0) { $0 + $1.finishedActivityCount } }
+    /// Share of the steps done, so the bar also moves between importing an Activity and uploading it.
+    var progress: Double {
+        let steps = state.running.reduce(0) { $0 + $1.items.count }
+        return steps == 0 ? 0 : Double(steps - state.pending.count) / Double(steps)
+    }
     /// The item being imported or merged now.
     var current: ImportQueue.Item? { isRunning ? state.pending.first : nil }
 
@@ -336,7 +342,7 @@ final class ImportModel {
     }
 
     /// Queues an Auto-Sync run as its own Transfer and starts. Never asks for permission, since it may run
-    /// with nobody looking; that's asked when Auto-Sync is turned on.
+    /// with nobody looking; `AutoSyncModel` asks when the app is open.
     func start(autoSync plan: AutoSyncPlan) async throws {
         guard let queue, !plan.isEmpty else { return }
         guard await store.canWriteWorkouts() else { throw WorkoutWriteError.notAuthorized }
@@ -346,9 +352,10 @@ final class ImportModel {
     }
 
     /// Asks for permission to save Workouts, e.g. when Auto-Sync is turned on.
-    func requestWriteAccess() async throws {
-        try await store.requestWriteAuthorization()
+    func requestWriteAccess(_ reason: WriteRequestReason = .saving) async throws {
+        try await store.requestWriteAuthorization(reason)
         await refreshWriteAccess()
+        if pause == .notAuthorized { resume() }
     }
 
     /// Checks again what HealthSync may save, e.g. after the user changed it in iOS Settings.
@@ -358,7 +365,7 @@ final class ImportModel {
 
     private func enqueue(_ actions: [ImportQueue.Item.Action]) async throws {
         guard let queue else { return }
-        try await store.requestWriteAuthorization()
+        try await store.requestWriteAuthorization(.saving)
         await refreshWriteAccess()
         guard await store.canWriteWorkouts() else { throw WorkoutWriteError.notAuthorized }
         await queue.enqueue(actions)

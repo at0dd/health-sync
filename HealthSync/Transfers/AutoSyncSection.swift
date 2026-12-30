@@ -1,7 +1,7 @@
 import Core
 import SwiftUI
 
-/// Transfers › Auto-Sync: whether it's on, its last run, Sync Now, and rides waiting to be merged.
+/// Transfers › Auto-Sync: whether it's on, its last run, Sync Now, and activities waiting to be merged.
 struct AutoSyncSection: View {
     @Environment(AutoSyncModel.self) private var autoSync
     @Environment(AppRouter.self) private var router
@@ -19,7 +19,7 @@ struct AutoSyncSection: View {
                 }
                 .disabled(autoSync.isChecking)
             } else {
-                Text("Import new Garmin rides into Apple Health and upload them to Strava without opening a Preview each time.")
+                Text("Import new Garmin activities into Apple Health and upload them to Strava without opening a Preview each time.")
                     .foregroundStyle(.secondary)
                 Button("Set Up Auto-Sync", systemImage: "arrow.triangle.2.circlepath") { router.openAutoSyncSettings() }
             }
@@ -27,7 +27,7 @@ struct AutoSyncSection: View {
             Text("Auto-Sync")
         } footer: {
             if autoSync.isOn {
-                Text("Runs when HealthSync opens, for rides from \(autoSync.since.formatted(date: .abbreviated, time: .omitted)) on. Change this in Settings › Auto-Sync.")
+                Text("Runs when HealthSync opens, for activities from \(autoSync.since.formatted(date: .abbreviated, time: .omitted)) on. Change this in Settings › Auto-Sync.")
             }
         }
         .sheet(item: $reviewing) { range in
@@ -47,7 +47,7 @@ struct AutoSyncSection: View {
         if autoSync.isChecking {
             HStack(spacing: 10) {
                 ProgressView()
-                Text("Checking for new rides…")
+                Text("Checking for new activities…")
                     .foregroundStyle(.secondary)
             }
         } else if let problem = autoSync.problem {
@@ -63,7 +63,7 @@ struct AutoSyncSection: View {
                     .foregroundStyle(.secondary)
             }
         } else {
-            Text("Waiting to check for new rides.")
+            Text("Waiting to check for new activities.")
                 .foregroundStyle(.secondary)
         }
     }
@@ -72,8 +72,8 @@ struct AutoSyncSection: View {
     private var headline: String {
         switch autoSync.lastQueued ?? 0 {
         case 0: "Up to date"
-        case 1: "Found 1 new ride"
-        case let count: "Found \(count) new rides"
+        case 1: "Found 1 new activity"
+        case let count: "Found \(count) new activities"
         }
     }
 
@@ -81,7 +81,7 @@ struct AutoSyncSection: View {
         let rides = autoSync.needsReview
         let sources = Set(rides.flatMap { $0.workouts.map(\.source.name) }).sorted()
         return VStack(alignment: .leading, spacing: 8) {
-            Label(rides.count == 1 ? "1 Ride to Review" : "\(rides.count) Rides to Review", systemImage: "square.on.square.fill")
+            Label(rides.count == 1 ? "1 Activity to Review" : "\(rides.count) Activities to Review", systemImage: "square.on.square.fill")
                 .font(.headline)
                 .foregroundStyle(.orange)
             Text("Already in Apple Health from \(sources.formatted(.list(type: .and))). Merging replaces the other copies, so Auto-Sync leaves that to you.")
@@ -94,7 +94,7 @@ struct AutoSyncSection: View {
     }
 }
 
-/// The span of the rides to review, for the Garmin Preview.
+/// The span of the activities to review, for the Garmin Preview.
 private struct ReviewRange: Identifiable {
     let interval: DateInterval
     var id: Date { interval.start }

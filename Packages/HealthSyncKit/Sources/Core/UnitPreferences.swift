@@ -39,6 +39,28 @@ public struct UnitPreferences: Sendable, Hashable {
         return value.converted(to: distance == .kilometers ? .kilometersPerHour : .milesPerHour)
     }
 
+    /// Seconds per kilometre or mile, or per 100 m or 100 yd for swimming, following the distance preference.
+    /// `nil` when it's too slow to have a meaningful pace, such as standing still.
+    public func paceSeconds(metersPerSecond: Double, for kind: ActivityKind) -> Double? {
+        guard metersPerSecond >= 0.2 else { return nil }
+        let meters = switch (kind == .swimming, distance) {
+        case (true, .kilometers): 100.0
+        case (true, .miles): 91.44
+        case (false, .kilometers): 1_000.0
+        case (false, .miles): 1_609.344
+        }
+        return meters / metersPerSecond
+    }
+
+    public func paceUnitSymbol(for kind: ActivityKind) -> String {
+        switch (kind == .swimming, distance) {
+        case (true, .kilometers): "/100 m"
+        case (true, .miles): "/100 yd"
+        case (false, .kilometers): "/km"
+        case (false, .miles): "/mi"
+        }
+    }
+
     /// Converts a stored Measurement value to the value shown on a chart.
     public func displayValue(_ value: Double, for kind: MeasurementKind) -> Double {
         switch kind {

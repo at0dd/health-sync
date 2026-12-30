@@ -62,7 +62,7 @@ struct StravaUploadPreviewView: View {
                         .textCase(nil)
                     }
                 } footer: {
-                    Text("Rides imported from Garmin are sent as Garmin's original file. Merged rides are sent as they are in Apple Health. Strava shows them with your usual privacy settings.")
+                    Text("Activities imported from Garmin are sent as Garmin's original file. Merged activities are sent as they are in Apple Health. Strava shows them with your usual privacy settings.")
                 }
             }
             if !preview.skipped.isEmpty {

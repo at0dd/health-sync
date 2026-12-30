@@ -87,17 +87,29 @@ import Testing
         #expect(ActivityKind(garminTypeKey: "virtual_ride") == .cycling)
         #expect(ActivityKind(garminTypeKey: "treadmill_running") == .running)
         #expect(ActivityKind(garminTypeKey: "strength_training") == .strength)
-        #expect(ActivityKind(garminTypeKey: "yoga") == .other)
+        #expect(ActivityKind(garminTypeKey: "ultra_run") == .running)
+        #expect(ActivityKind(garminTypeKey: "yoga") == .yoga)
+        #expect(ActivityKind(garminTypeKey: "hiit") == .hiit)
+        #expect(ActivityKind(garminTypeKey: "pilates") == .other)
         #expect(ActivityKind(garminTypeKey: "stand_up_paddleboarding") == .paddling)
         #expect(ActivityKind(garminTypeKey: "kayaking_v2") == .paddling)
         #expect(ActivityKind(garminTypeKey: "indoor_rowing") == .rowing)
         // Strava's paddling types match Apple Health's Paddle Sports, so their copies group together.
         #expect(ActivityKind(stravaSportType: "StandUpPaddling") == .paddling)
         #expect(ActivityKind(stravaSportType: "Kayaking") == .paddling)
+        #expect(ActivityKind(stravaSportType: "Yoga") == .yoga)
+        #expect(ActivityKind(stravaSportType: "HighIntensityIntervalTraining") == .hiit)
+        #expect(garmin(9, 0, 30, type: "hiit").typeName == "HIIT")
         let indoor = garmin(9, 0, 30, type: "indoor_cycling")
         #expect(indoor.isIndoor && indoor.isImportable && indoor.typeName == "Indoor Cycling")
         #expect(garmin(9, 0, 30, type: "road_biking").typeName == "Road Cycling")
-        #expect(!garmin(9, 0, 30, type: "trail_running").isImportable)
+        #expect(garmin(9, 0, 30, type: "trail_running").isImportable)
+        // Saving a type HealthSync doesn't know would lose what it was.
+        #expect(!garmin(9, 0, 30, type: "pilates").isImportable)
+    }
+
+    @Test func everyKindHasItsOwnIcon() {
+        #expect(Set(ActivityKind.allCases.map(\.symbolName)).count == ActivityKind.allCases.count)
     }
 
     @Test func garminUUIDIsStable() {

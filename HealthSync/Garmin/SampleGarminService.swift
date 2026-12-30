@@ -57,19 +57,38 @@ struct SampleGarminService: GarminActivityService {
             sample.measurements[copyID] = sample.measurements[ride.id]?.filter { $0.kind == .heartRate }
             sample.workouts.sort { $0.start > $1.start }
         }
-        // A hike that's only on Garmin, to show a type that can't be imported yet.
+        // Other sports that are only on Garmin.
         if let newest = sample.workouts.first {
             let start = newest.start.addingTimeInterval(-86_400 * 2 - 7_200)
             let id = Int64(20_100_000_000)
             activities.append(GarminActivity(
                 id: id, name: "Ridge Hike", typeKey: "hiking", start: start, duration: 3 * 3_600,
-                distanceMeters: 11_400, activeEnergyKilocalories: 900, averageHeartRate: 118, maximumHeartRate: 151
+                distanceMeters: 11_400, activeEnergyKilocalories: 900, averageHeartRate: 118, maximumHeartRate: 151,
+                averageCadence: 104, pausedDuration: 900, elevationGainMeters: 640
             ))
             let times = stride(from: 0.0, to: 3 * 3_600, by: 10).map { start.addingTimeInterval($0) }
             let heartRate = MeasurementSeries(kind: .heartRate, samples: times.enumerated().map {
                 MeasurementSample(date: $1, value: 118 + sin(Double($0) / 30) * 20)
             })
-            recordings[id] = (FITActivity(measurements: [heartRate], route: []), false, .hiking)
+            recordings[id] = (FITActivity(
+                measurements: [heartRate, MeasurementSeries(kind: .speed, samples: times.enumerated().map {
+                    MeasurementSample(date: $1, value: 1.15 + sin(Double($0) / 25) * 0.3)
+                })],
+                route: [], pauses: [DateInterval(start: start.addingTimeInterval(5_400), duration: 900)]
+            ), false, .hiking)
+
+            for (offset, (name, typeKey, kind)) in [("Morning Yoga", "yoga", ActivityKind.yoga), ("Intervals", "hiit", .hiit)].enumerated() {
+                let id = id + Int64(offset) + 1
+                let start = newest.start.addingTimeInterval(-86_400 * Double(offset + 1) - 10_800)
+                activities.append(GarminActivity(
+                    id: id, name: name, typeKey: typeKey, start: start, duration: 1_800,
+                    activeEnergyKilocalories: 180, averageHeartRate: 118, maximumHeartRate: 138
+                ))
+                let samples = heartRate.samples.prefix(180).enumerated().map {
+                    MeasurementSample(date: start.addingTimeInterval(Double($0) * 10), value: $1.value)
+                }
+                recordings[id] = (FITActivity(measurements: [MeasurementSeries(kind: .heartRate, samples: samples)], route: []), true, kind)
+            }
         }
         return SampleGarminService(activities: activities.sorted { $0.start > $1.start }, recordings: recordings)
     }

@@ -13,7 +13,7 @@ public struct StravaImportPreview: Sendable, Hashable {
         case inAppleHealth(sourceName: String)
         /// It's on Garmin too, whose original file has more than Strava's streams.
         case onGarmin
-        /// Only cycling can be imported for now.
+        /// HealthSync has no matching type for it (`ActivityKind.other`).
         case typeNotSupported(typeName: String)
 
         public var message: String {
@@ -79,6 +79,7 @@ public enum StravaImport {
             end: activity.end,
             distanceMeters: activity.distanceMeters,
             activeEnergyKilocalories: activeEnergyKilocalories,
+            elevationGainMeters: activity.elevationGainMeters,
             // Apple Health keeps elevation in the route, not as its own Measurement.
             measurements: measurements.filter { $0.kind != .altitude },
             route: activity.isIndoor ? [] : route,

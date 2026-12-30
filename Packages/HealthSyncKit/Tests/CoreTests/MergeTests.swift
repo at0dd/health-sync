@@ -31,6 +31,21 @@ import Testing
         )
     }
 
+    @Test func pausesFollowTheTimesAndClimbFollowsTheRoute() throws {
+        var garmin = ride
+        garmin.elevationGainMeters = 100
+        var apple = workout(watch)
+        apple.elevationGainMeters = 120
+        let garminRecord = ActivityRecord.garmin(garmin), appleRecord = ActivityRecord.workout(apple)
+        var totals = data(garminRecord, [.power], value: 1)
+        totals.pauses = [DateInterval(start: start + 600, duration: 300)]
+        let merged = try #require(MergePlanner.workout(for: MergeRequest(garmin: garmin, workouts: [apple]), data: [
+            garminRecord.id: totals, appleRecord.id: data(appleRecord, [.heartRate], value: 2, route: true),
+        ]))
+        #expect(merged.pauses == totals.pauses)
+        #expect(merged.elevationGainMeters == 120)
+    }
+
     @Test func eachPartComesWholeFromTheBestRecordThatHasIt() throws {
         let apple = workout(watch)
         var request = MergeRequest(garmin: ride, workouts: [apple])
