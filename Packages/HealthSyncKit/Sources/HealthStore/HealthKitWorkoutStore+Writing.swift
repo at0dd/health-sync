@@ -11,7 +11,8 @@ extension HealthKitWorkoutStore: WorkoutWriter {
     /// Everything an imported Workout can contain, over all activity types.
     static let writeTypes: Set<HKSampleType> = measurementWriteTypes
         .union(ActivityKind.allCases.compactMap(distanceType(for:)))
-        .union([HKObjectType.workoutType(), HKSeriesType.workoutRoute(), HKQuantityType(.activeEnergyBurned)])
+        .union([HKObjectType.workoutType(), HKSeriesType.workoutRoute(), HKQuantityType(.activeEnergyBurned),
+                HKQuantityType(.swimmingStrokeCount)])
 
     private static let measurementWriteTypes: Set<HKSampleType> = Set(ActivityKind.allCases.flatMap { kind in
         MeasurementKind.allCases.compactMap { quantityType(for: $0, in: kind) }
@@ -29,6 +30,7 @@ extension HealthKitWorkoutStore: WorkoutWriter {
         case (.speed, .running): HKQuantityType(.runningSpeed)
         case (.speed, .walking), (.speed, .hiking): HKQuantityType(.walkingSpeed)
         case (.speed, .rowing): HKQuantityType(.rowingSpeed)
+        case (.speed, .crossCountrySkiing): HKQuantityType(.crossCountrySkiingSpeed)
         case (.speed, .paddling): HKQuantityType(.paddleSportsSpeed)
         default: nil
         }
@@ -37,11 +39,14 @@ extension HealthKitWorkoutStore: WorkoutWriter {
     static func distanceType(for kind: ActivityKind) -> HKQuantityType? {
         switch kind {
         case .cycling: HKQuantityType(.distanceCycling)
-        case .running, .walking, .hiking: HKQuantityType(.distanceWalkingRunning)
+        // Apple Health counts court and field sports as walking and running.
+        case .running, .walking, .hiking, .tennis, .pickleball, .golf, .soccer: HKQuantityType(.distanceWalkingRunning)
         case .swimming: HKQuantityType(.distanceSwimming)
         case .rowing: HKQuantityType(.distanceRowing)
         case .paddling: HKQuantityType(.distancePaddleSports)
-        case .strength, .yoga, .hiit, .other: nil
+        case .crossCountrySkiing: HKQuantityType(.distanceCrossCountrySkiing)
+        case .downhillSkiing, .snowboarding: HKQuantityType(.distanceDownhillSnowSports)
+        case .strength, .yoga, .hiit, .elliptical, .stairClimbing, .pilates, .climbing, .other: nil
         }
     }
 
@@ -104,6 +109,12 @@ extension HealthKitWorkoutStore: WorkoutWriter {
         let configuration = HKWorkoutConfiguration()
         configuration.activityType = activityType
         configuration.locationType = workout.isIndoor ? .indoor : .outdoor
+        let pool = workout.swim?.poolLengthMeters.map { HKQuantity(unit: .meter(), doubleValue: $0) }
+        let swimLocation: HKWorkoutSwimmingLocationType = pool != nil ? .pool : workout.route.count > 1 ? .openWater : .unknown
+        if workout.kind == .swimming {
+            configuration.swimmingLocationType = swimLocation
+            configuration.lapLength = pool
+        }
 
         let builder = HKWorkoutBuilder(healthStore: store, configuration: configuration, device: nil)
         try await builder.beginCollection(at: workout.start)
@@ -118,6 +129,8 @@ extension HealthKitWorkoutStore: WorkoutWriter {
         if let climb = workout.elevationGainMeters {
             metadata[HKMetadataKeyElevationAscended] = HKQuantity(unit: .meter(), doubleValue: climb)
         }
+        if let pool { metadata[HKMetadataKeyLapLength] = pool }
+        if workout.kind == .swimming, swimLocation != .unknown { metadata[HKMetadataKeySwimmingLocationType] = swimLocation.rawValue }
         // Only on merged Workouts: imports, the usual case, don't carry it. A missing key reads as false.
         if workout.isMerge { metadata[Self.mergeMetadataKey] = true }
         try await builder.addMetadata(metadata)
@@ -163,14 +176,41 @@ extension HealthKitWorkoutStore: WorkoutWriter {
         }
     }
 
-    /// A pause and a resume for each time the timer was stopped. One lasting to the end has no resume.
+    /// A pool swim's lengths, as Apple Watch saves them: Apple Health's "laps" are lengths there, and what
+    /// Garmin calls laps are segments. Otherwise the laps, and a pause and a resume for each time the timer was stopped. One lasting to the end has no resume.
     static func events(for workout: NewWorkout) -> [HKWorkoutEvent] {
         func event(_ type: HKWorkoutEventType, _ date: Date) -> HKWorkoutEvent {
             HKWorkoutEvent(type: type, dateInterval: DateInterval(start: date, duration: 0), metadata: nil)
         }
-        return workout.pauses.flatMap { pause in
+        let isPoolSwim = workout.swim?.poolLengthMeters != nil
+        let laps = workout.laps.map { HKWorkoutEvent(type: isPoolSwim ? .segment : .lap, dateInterval: $0, metadata: nil) }
+        let lengths = (workout.swim?.lengths ?? []).map {
+            HKWorkoutEvent(type: .lap, dateInterval: $0.times, metadata: strokeMetadata($0.stroke))
+        }
+        let pauses = workout.pauses.flatMap { pause in
             pause.end < workout.end ? [event(.pause, pause.start), event(.resume, pause.end)] : [event(.pause, pause.start)]
         }
+        return (laps + lengths + pauses).sorted { $0.dateInterval.start < $1.dateInterval.start }
+    }
+
+    private static func strokeMetadata(_ stroke: SwimDetails.Stroke?) -> [String: Any]? {
+        stroke.map { [HKMetadataKeySwimmingStrokeStyle: $0.healthKit.rawValue] }
+    }
+
+    /// Strokes for each length, or one total when that's all there is.
+    private static func strokeSamples(for workout: NewWorkout) -> [HKSample] {
+        guard let swim = workout.swim else { return [] }
+        func sample(_ strokes: Int, _ times: DateInterval, _ stroke: SwimDetails.Stroke?) -> HKSample {
+            HKQuantitySample(type: HKQuantityType(.swimmingStrokeCount), quantity: HKQuantity(unit: .count(), doubleValue: Double(strokes)),
+                             start: times.start, end: times.end, metadata: strokeMetadata(stroke))
+        }
+        let counted = swim.lengths.compactMap { length in
+            length.strokes.flatMap { $0 > 0 ? sample($0, length.times, length.stroke) : nil }
+        }
+        if counted.isEmpty, let total = swim.strokes {
+            return [sample(total, DateInterval(start: workout.start, end: workout.end), nil)]
+        }
+        return counted
     }
 
     /// One sample per reading for each Measurement, plus the totals for distance and energy.
@@ -204,7 +244,33 @@ extension HealthKitWorkoutStore: WorkoutWriter {
             samples.append(HKQuantitySample(type: HKQuantityType(.activeEnergyBurned), quantity: HKQuantity(unit: .kilocalorie(), doubleValue: kilocalories),
                                             start: workout.start, end: workout.end))
         }
-        return samples
+        return samples + strokeSamples(for: workout)
+    }
+}
+
+extension SwimDetails.Stroke {
+    var healthKit: HKSwimmingStrokeStyle {
+        switch self {
+        case .freestyle: .freestyle
+        case .backstroke: .backstroke
+        case .breaststroke: .breaststroke
+        case .butterfly: .butterfly
+        case .mixed: .mixed
+        // Garmin doesn't say which drill it was, so it can't be called kickboard.
+        case .drill: .unknown
+        }
+    }
+
+    init?(healthKit style: HKSwimmingStrokeStyle) {
+        switch style {
+        case .freestyle: self = .freestyle
+        case .backstroke: self = .backstroke
+        case .breaststroke: self = .breaststroke
+        case .butterfly: self = .butterfly
+        case .mixed: self = .mixed
+        case .kickboard: self = .drill
+        default: return nil
+        }
     }
 }
 #endif

@@ -60,8 +60,8 @@ import Testing
     }
 
     @Test func unknownTypesCantBeSaved() {
-        let pilates = GarminActivity(id: 8, name: "Pilates", typeKey: "pilates", start: start, duration: 3_600)
-        #expect(ActivityTransfers.saveToAppleHealth(Activity(records: [.garmin(pilates)])) == nil)
-        #expect(ActivityTransfers.uploadToStrava(Activity(records: [.garmin(pilates)])).isEmpty)
+        let surfing = GarminActivity(id: 8, name: "Surfing", typeKey: "surfing", start: start, duration: 3_600)
+        #expect(ActivityTransfers.saveToAppleHealth(Activity(records: [.garmin(surfing)])) == nil)
+        #expect(ActivityTransfers.uploadToStrava(Activity(records: [.garmin(surfing)])).isEmpty)
     }
 }

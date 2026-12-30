@@ -50,10 +50,11 @@ struct ActivityDetailView: View {
                     .clipShape(.rect(cornerRadius: 20))
                 }
                 if isComparing {
-                    ComparisonTable(records: shown, summary: summary, color: color, units: model.units)
+                    ComparisonTable(records: shown, summary: summary, swim: { loaded[$0.id]?.swim }, color: color, units: model.units)
                 } else {
-                    SummaryGrid(workout: records.first.map(summary) ?? current.summary, units: model.units)
+                    SummaryGrid(workout: records.first.map(summary) ?? current.summary, swim: records.first.flatMap { loaded[$0.id]?.swim }, units: model.units)
                 }
+                if let laps = lapsContent { LapsTable(laps: laps.laps, activity: current.summary.kind, units: model.units) }
                 charts
                 loadingState
             }
@@ -98,7 +99,7 @@ struct ActivityDetailView: View {
                 group.addTask {
                     do {
                         let data = try await model.recordData(record)
-                        return (record.id, .success(await DetailContent.make(summary: data.summary, series: data.measurements, route: data.route)))
+                        return (record.id, .success(await DetailContent.make(data)))
                     } catch {
                         return (record.id, .failure(error))
                     }
@@ -117,6 +118,11 @@ struct ActivityDetailView: View {
     /// The map comes from the best shown record with a route.
     private var routeContent: DetailContent? {
         imports.mergePriority.sorted(shown).lazy.compactMap { loaded[$0.id] }.first { $0.mapCoordinates.count > 1 }
+    }
+
+    /// The laps come from the best shown record that has any.
+    private var lapsContent: DetailContent? {
+        imports.mergePriority.sorted(shown).lazy.compactMap { loaded[$0.id] }.first { !$0.laps.isEmpty }
     }
 
     private var header: some View {
@@ -387,6 +393,7 @@ private struct ComparisonChart: View {
 private struct ComparisonTable: View {
     let records: [ActivityRecord]
     let summary: (ActivityRecord) -> WorkoutSummary
+    let swim: (ActivityRecord) -> SwimDetails?
     let color: (ActivityRecord) -> Color
     let units: UnitPreferences
 
@@ -394,6 +401,11 @@ private struct ComparisonTable: View {
         var id: String { title }
         var title: String
         var value: (WorkoutSummary) -> String?
+    }
+
+    /// Swims' own figures, which come with the Measurements rather than the Summary.
+    private var visibleSwimFigures: [(title: String, value: (SwimDetails) -> String?)] {
+        Format.swimFigures.filter { figure in records.contains { swim($0).flatMap(figure.value) != nil } }
     }
 
     private var rows: [Row] {
@@ -428,18 +440,27 @@ private struct ComparisonTable: View {
                 Divider()
                 ForEach(visible) { row in
                     GridRow {
-                        Text(row.title)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        ForEach(records) { record in
-                            let value = row.value(summary(record))
-                            Text(value ?? "—")
-                                .font(.subheadline.monospacedDigit())
-                                .foregroundStyle(value == nil ? .tertiary : .primary)
-                        }
+                        cells(row.title) { row.value(summary($0)) }
+                    }
+                }
+                ForEach(visibleSwimFigures, id: \.title) { figure in
+                    GridRow {
+                        cells(figure.title) { swim($0).flatMap(figure.value) }
                     }
                 }
             }
+        }
+    }
+
+    @ViewBuilder private func cells(_ title: String, value: @escaping (ActivityRecord) -> String?) -> some View {
+        Text(title)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+        ForEach(records) { record in
+            let value = value(record)
+            Text(value ?? "—")
+                .font(.subheadline.monospacedDigit())
+                .foregroundStyle(value == nil ? .tertiary : .primary)
         }
     }
 }
@@ -452,21 +473,17 @@ nonisolated private struct DetailContent: Sendable {
     var mapCoordinates: [CLLocationCoordinate2D]
     var mapBounds: MKMapRect
     var charts: [ChartData]
+    var laps: [Laps.Summary]
+    var swim: SwimDetails?
 
     /// Enough points for a smooth line on a phone-width chart or map.
     static let maxChartPoints = 250
     static let maxMapPoints = 1_000
 
     @concurrent
-    static func load(_ workout: WorkoutSummary, from store: any WorkoutStore) async -> DetailContent {
-        async let measurements = store.measurements(for: workout.id)
-        async let route = store.route(for: workout.id)
-        return await make(summary: workout, series: (try? await measurements) ?? [], route: (try? await route) ?? [])
-    }
-
-    @concurrent
-    static func make(summary: WorkoutSummary, series: [MeasurementSeries], route loadedRoute: [RoutePoint]) async -> DetailContent {
-        var series = series
+    static func make(_ data: RecordData) async -> DetailContent {
+        let loadedRoute = data.route
+        var series = data.measurements
         if !series.contains(where: { $0.kind == .altitude }), let altitude = MeasurementSeries.altitude(from: loadedRoute) {
             series.append(altitude)
         }
@@ -482,12 +499,15 @@ nonisolated private struct DetailContent: Sendable {
             .map { ChartData(series: $0, points: $0.averaged(to: maxChartPoints)) }
 
         return DetailContent(
-            summary: summary,
+            summary: data.summary,
             route: loadedRoute,
             mapCoordinates: coordinates,
             // Pad so the route isn't flush with the map's edges.
             mapBounds: bounds.insetBy(dx: -bounds.width * 0.15 - 200, dy: -bounds.height * 0.15 - 200),
-            charts: charts
+            charts: charts,
+            laps: Laps.summaries(Laps.clipped(data.laps, from: data.summary.start, to: data.summary.end),
+                                 pauses: data.pauses, measurements: data.measurements),
+            swim: data.swim
         )
     }
 }
@@ -544,6 +564,7 @@ private extension View {
 
 private struct SummaryGrid: View {
     let workout: WorkoutSummary
+    let swim: SwimDetails?
     let units: UnitPreferences
 
     var body: some View {
@@ -565,6 +586,11 @@ private struct SummaryGrid: View {
             if let average = workout.averagePowerWatts { stat("Avg Power", "\(Int(average.rounded())) W") }
             if let maximum = workout.maximumPowerWatts { stat("Max Power", "\(Int(maximum.rounded())) W") }
             if let cadence = workout.averageCadence { stat("Avg Cadence", Format.cadence(cadence, activity: workout.kind)) }
+            if let swim {
+                ForEach(Format.swimFigures, id: \.title) { figure in
+                    if let value = figure.value(swim) { stat(figure.title, value) }
+                }
+            }
         }
     }
 
@@ -574,6 +600,51 @@ private struct SummaryGrid: View {
             Text(value).font(.title3.weight(.semibold).monospacedDigit())
         }
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// One row per lap, with the figures any lap has.
+private struct LapsTable: View {
+    let laps: [Laps.Summary]
+    let activity: ActivityKind
+    let units: UnitPreferences
+
+    private var columns: [(title: String, value: (Laps.Summary) -> String?)] {
+        let all: [(title: String, value: (Laps.Summary) -> String?)] = [
+            ("Time", { Format.duration($0.duration) }),
+            (Format.title(.speed, activity: activity), { $0.averageSpeed.map { Format.value($0, kind: .speed, activity: activity, units: units) } }),
+            ("Power", { $0.averagePowerWatts.map { Format.value($0, kind: .power, activity: activity, units: units) } }),
+            ("Heart Rate", { $0.averageHeartRate.map { Format.value($0, kind: .heartRate, activity: activity, units: units) } }),
+        ]
+        return all.filter { column in laps.contains { column.value($0) != nil } }
+    }
+
+    var body: some View {
+        let columns = columns
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Laps").font(.headline)
+            Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 8) {
+                GridRow {
+                    Text("Lap")
+                    ForEach(columns, id: \.title) { Text($0.title) }
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                Divider()
+                ForEach(laps) { lap in
+                    GridRow {
+                        Text("\(lap.id)").foregroundStyle(.secondary)
+                        ForEach(columns, id: \.title) { column in
+                            Text(column.value(lap) ?? "–").frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
+                    .font(.subheadline.monospacedDigit())
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                    .accessibilityElement(children: .combine)
+                }
+            }
+        }
     }
 }
 

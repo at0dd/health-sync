@@ -40,6 +40,12 @@ public protocol WorkoutStore: Sendable {
     /// When the Workout was paused, oldest first.
     func pauses(for workoutID: UUID) async throws -> [DateInterval]
 
+    /// The Workout's laps, oldest first.
+    func laps(for workoutID: UUID) async throws -> [DateInterval]
+
+    /// A swim's pool length, lengths and strokes, or `nil` when there's none or it isn't a swim.
+    func swim(for workoutID: UUID) async throws -> SwimDetails?
+
     func unitPreferences() async throws -> UnitPreferences
 
     /// Yields whenever Workouts are added or deleted in Apple Health.

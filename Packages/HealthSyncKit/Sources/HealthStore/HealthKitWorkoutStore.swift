@@ -23,7 +23,7 @@ public final class HealthKitWorkoutStore: WorkoutStore {
         .cadence: [HKQuantityType(.cyclingCadence)],
         .speed: [
             HKQuantityType(.cyclingSpeed), HKQuantityType(.runningSpeed), HKQuantityType(.rowingSpeed),
-            HKQuantityType(.paddleSportsSpeed), HKQuantityType(.walkingSpeed),
+            HKQuantityType(.paddleSportsSpeed), HKQuantityType(.walkingSpeed), HKQuantityType(.crossCountrySkiingSpeed),
         ],
     ]
 
@@ -33,10 +33,14 @@ public final class HealthKitWorkoutStore: WorkoutStore {
         HKQuantityType(.distanceSwimming),
         HKQuantityType(.distanceRowing),
         HKQuantityType(.distancePaddleSports),
+        HKQuantityType(.distanceCrossCountrySkiing),
+        HKQuantityType(.distanceDownhillSnowSports),
     ]
 
     static var readTypes: Set<HKObjectType> {
-        var types: Set<HKObjectType> = [HKObjectType.workoutType(), HKSeriesType.workoutRoute(), HKQuantityType(.activeEnergyBurned)]
+        var types: Set<HKObjectType> = [
+            HKObjectType.workoutType(), HKSeriesType.workoutRoute(), HKQuantityType(.activeEnergyBurned), HKQuantityType(.swimmingStrokeCount),
+        ]
         measurementTypes.values.flatMap { $0 }.forEach { types.insert($0) }
         distanceTypes.forEach { types.insert($0) }
         return types
@@ -120,6 +124,47 @@ public final class HealthKitWorkoutStore: WorkoutStore {
     public func pauses(for workoutID: UUID) async throws -> [DateInterval] {
         guard let workout = try await healthKitWorkout(id: workoutID) else { return [] }
         return Self.pauses(events: workout.workoutEvents ?? [], end: workout.endDate)
+    }
+
+    public func laps(for workoutID: UUID) async throws -> [DateInterval] {
+        guard let workout = try await healthKitWorkout(id: workoutID) else { return [] }
+        return Self.laps(events: workout.workoutEvents ?? [], from: workout.startDate, to: workout.endDate,
+                         isPoolSwim: Self.poolLength(of: workout) != nil)
+    }
+
+    public func swim(for workoutID: UUID) async throws -> SwimDetails? {
+        guard let workout = try await healthKitWorkout(id: workoutID), workout.workoutActivityType == .swimming else { return nil }
+        let strokes = try await HKSampleQueryDescriptor(
+            predicates: [.quantitySample(type: HKQuantityType(.swimmingStrokeCount), predicate: HKQuery.predicateForObjects(from: workout))],
+            sortDescriptors: [SortDescriptor(\.startDate)]
+        ).result(for: store)
+        return Self.swim(events: workout.workoutEvents ?? [], strokes: strokes, poolLengthMeters: Self.poolLength(of: workout))
+    }
+
+    private static func poolLength(of workout: HKWorkout) -> Double? {
+        guard workout.workoutActivityType == .swimming else { return nil }
+        return (workout.metadata?[HKMetadataKeyLapLength] as? HKQuantity)?.doubleValue(for: .meter())
+    }
+
+    static func swim(events: [HKWorkoutEvent], strokes: [HKQuantitySample], poolLengthMeters: Double?) -> SwimDetails? {
+        func count(_ samples: [HKQuantitySample]) -> Int? {
+            samples.isEmpty ? nil : Int(samples.reduce(0) { $0 + $1.quantity.doubleValue(for: .count()) }.rounded())
+        }
+        let lengths = events.filter { $0.type == .lap }.map { event in
+            let during = strokes.filter {
+                // By its middle, so a sample touching two lengths counts once.
+                let middle = $0.startDate.addingTimeInterval($0.endDate.timeIntervalSince($0.startDate) / 2)
+                return middle >= event.dateInterval.start && middle < event.dateInterval.end
+            }
+            let style = (event.metadata?[HKMetadataKeySwimmingStrokeStyle] as? Int).flatMap(HKSwimmingStrokeStyle.init(rawValue:))
+            return SwimDetails.Length(times: event.dateInterval, strokes: count(during), stroke: style.flatMap(SwimDetails.Stroke.init(healthKit:)))
+        }
+        return SwimDetails(poolLengthMeters: poolLengthMeters, lengths: lengths, strokes: count(strokes))
+    }
+
+    /// - Parameter isPoolSwim: Apple Health's laps are then the pool's lengths, and its segments the laps.
+    static func laps(events: [HKWorkoutEvent], from start: Date, to end: Date, isPoolSwim: Bool = false) -> [DateInterval] {
+        Laps.clipped(events.filter { $0.type == (isPoolSwim ? .segment : .lap) }.map(\.dateInterval), from: start, to: end)
     }
 
     static func pauses(events: [HKWorkoutEvent], end: Date) -> [DateInterval] {

@@ -7,6 +7,8 @@ public actor InMemoryWorkoutStore: WorkoutStore {
     private var measurementsByID: [UUID: [MeasurementSeries]]
     private var routesByID: [UUID: [RoutePoint]]
     private var pausesByID: [UUID: [DateInterval]] = [:]
+    private var lapsByID: [UUID: [DateInterval]] = [:]
+    private var swimsByID: [UUID: SwimDetails] = [:]
     private let preferences: UnitPreferences
     private var continuations: [UUID: AsyncStream<Void>.Continuation] = [:]
     /// Whether saving is allowed; tests turn it off to check what happens when the user says no.
@@ -68,6 +70,14 @@ public actor InMemoryWorkoutStore: WorkoutStore {
         pausesByID[workoutID] ?? []
     }
 
+    public func laps(for workoutID: UUID) async throws -> [DateInterval] {
+        lapsByID[workoutID] ?? []
+    }
+
+    public func swim(for workoutID: UUID) async throws -> SwimDetails? {
+        swimsByID[workoutID]
+    }
+
     public func unitPreferences() async throws -> UnitPreferences { preferences }
 
     public nonisolated func changes() -> AsyncStream<Void> {
@@ -79,7 +89,10 @@ public actor InMemoryWorkoutStore: WorkoutStore {
     }
 
     /// Adds or replaces a Workout and notifies `changes()` listeners.
-    public func save(_ workout: WorkoutSummary, measurements: [MeasurementSeries] = [], route: [RoutePoint] = [], pauses: [DateInterval] = []) {
+    public func save(_ workout: WorkoutSummary, measurements: [MeasurementSeries] = [], route: [RoutePoint] = [],
+                     pauses: [DateInterval] = [], laps: [DateInterval] = [], swim: SwimDetails? = nil) {
+        swimsByID[workout.id] = swim
+        lapsByID[workout.id] = laps
         pausesByID[workout.id] = pauses
         workoutsByID[workout.id] = workout
         measurementsByID[workout.id] = measurements
@@ -95,6 +108,8 @@ public actor InMemoryWorkoutStore: WorkoutStore {
         measurementsByID[workoutID] = nil
         routesByID[workoutID] = nil
         pausesByID[workoutID] = nil
+        lapsByID[workoutID] = nil
+        swimsByID[workoutID] = nil
         continuations.values.forEach { $0.yield() }
     }
 
@@ -134,7 +149,8 @@ extension InMemoryWorkoutStore: WorkoutWriter {
             elevationGainMeters: workout.elevationGainMeters, syncIdentifier: workout.syncIdentifier,
             isMerge: workout.isMerge
         )
-        save(summary, measurements: workout.measurements, route: workout.route, pauses: workout.pauses)
+        save(summary, measurements: workout.measurements, route: workout.route, pauses: workout.pauses, laps: workout.laps,
+             swim: workout.swim)
     }
 
     public func deleteOwnWorkouts(_ ids: [UUID]) async throws {

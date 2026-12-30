@@ -15,6 +15,17 @@ enum ActivityTypeMapping {
         .strength: [.traditionalStrengthTraining, .functionalStrengthTraining, .coreTraining],
         .yoga: [.yoga],
         .hiit: [.highIntensityIntervalTraining],
+        .elliptical: [.elliptical],
+        .stairClimbing: [.stairClimbing, .stairs, .stepTraining],
+        .pilates: [.pilates],
+        .crossCountrySkiing: [.crossCountrySkiing],
+        .downhillSkiing: [.downhillSkiing],
+        .snowboarding: [.snowboarding],
+        .tennis: [.tennis],
+        .pickleball: [.pickleball],
+        .golf: [.golf],
+        .climbing: [.climbing],
+        .soccer: [.soccer],
     ]
 
     static let allMappedTypes: [HKWorkoutActivityType] = kinds.values.flatMap { $0 }
@@ -51,6 +62,11 @@ enum ActivityTypeMapping {
         case .tennis: "Tennis"
         case .golf: "Golf"
         case .stairClimbing: "Stair Climbing"
+        case .stairs: "Stairs"
+        case .stepTraining: "Step Training"
+        case .pilates: "Pilates"
+        case .pickleball: "Pickleball"
+        case .climbing: "Climbing"
         case .mixedCardio: "Mixed Cardio"
         default: "Workout"
         }

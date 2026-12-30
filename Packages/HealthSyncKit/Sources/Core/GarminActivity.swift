@@ -58,14 +58,14 @@ public struct GarminActivity: Codable, Sendable, Hashable, Identifiable {
     public var syncIdentifier: String { "garmin:\(id)" }
     public var kind: ActivityKind { ActivityKind(garminTypeKey: typeKey) }
     public var isIndoor: Bool {
-        ["indoor", "virtual", "treadmill", "lap_swimming", "strength", "elliptical", "stair", "yoga", "hiit"].contains { typeKey.contains($0) }
+        kind.isUsuallyIndoor || ["indoor", "virtual", "treadmill", "lap_swimming"].contains { typeKey.contains($0) }
     }
     /// Every named type can be imported (docs/design.md › Activity types).
     public var isImportable: Bool { kind.isImportable }
 
-    /// "indoor_cycling" → "Indoor Cycling", "road_biking" → "Road Cycling", "hiit" → "HIIT".
+    /// "indoor_cycling" → "Indoor Cycling", "road_biking" → "Road Cycling", "hiit" → "HIIT", "tennis_v2" → "Tennis".
     public var typeName: String {
-        typeKey
+        ActivityKind.withoutGarminSuffix(typeKey)
             .replacingOccurrences(of: "biking", with: "cycling")
             .split(separator: "_")
             .map { $0 == "hiit" ? "HIIT" : $0.prefix(1).uppercased() + $0.dropFirst() }
@@ -93,30 +93,56 @@ extension SourceApp {
 }
 
 extension ActivityKind {
+    /// Garmin adds "_v2" to some types it has revised and "_ws" to some winter sports.
+    static func withoutGarminSuffix(_ key: String) -> String {
+        for suffix in ["_v2", "_ws"] where key.hasSuffix(suffix) { return String(key.dropLast(suffix.count)) }
+        return key
+    }
+
     public init(garminTypeKey key: String) {
-        let key = key.lowercased()
+        let key = Self.withoutGarminSuffix(key.lowercased())
+        // Whole names, because others contain them: table tennis, disc golf, water skiing. Garmin's combined
+        // "resort_skiing_snowboarding" doesn't say which of the two it was, so it stays Other.
+        switch key {
+        case "elliptical": self = .elliptical
+        case "stair_climbing", "floor_climbing": self = .stairClimbing
+        case "pilates": self = .pilates
+        case "cross_country_skiing", "skate_skiing": self = .crossCountrySkiing
+        case "resort_skiing", "backcountry_skiing": self = .downhillSkiing
+        case "snowboarding", "resort_snowboarding", "backcountry_snowboarding": self = .snowboarding
+        case "tennis": self = .tennis
+        case "pickleball": self = .pickleball
+        case "golf": self = .golf
+        case "rock_climbing", "indoor_climbing", "bouldering": self = .climbing
+        case "soccer": self = .soccer
+        default: self = Self.broadKind(garminTypeKey: key)
+        }
+    }
+
+    /// Types whose variants all share a word, such as "gravel_cycling" and "indoor_cycling".
+    private static func broadKind(garminTypeKey key: String) -> ActivityKind {
         if ["cycling", "biking", "bike", "virtual_ride", "cyclocross"].contains(where: key.contains) {
-            self = .cycling
+            return .cycling
         } else if key.contains("running") || key.hasSuffix("_run") {
-            self = .running
+            return .running
         } else if key.contains("walking") {
-            self = .walking
+            return .walking
         } else if key.contains("hiking") {
-            self = .hiking
+            return .hiking
         } else if key.contains("swimming") {
-            self = .swimming
+            return .swimming
         } else if key.contains("rowing") {
-            self = .rowing
+            return .rowing
         } else if ["paddl", "kayak", "canoe"].contains(where: key.contains) {
-            self = .paddling
+            return .paddling
         } else if key.contains("strength") {
-            self = .strength
+            return .strength
         } else if key.contains("yoga") {
-            self = .yoga
+            return .yoga
         } else if key.contains("hiit") {
-            self = .hiit
+            return .hiit
         } else {
-            self = .other
+            return .other
         }
     }
 }

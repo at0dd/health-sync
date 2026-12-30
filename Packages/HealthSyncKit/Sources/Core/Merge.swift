@@ -185,12 +185,17 @@ public struct RecordData: Sendable, Hashable {
     public var route: [RoutePoint]
 
     public var pauses: [DateInterval]
+    public var laps: [DateInterval]
+    public var swim: SwimDetails?
 
-    public init(summary: WorkoutSummary, measurements: [MeasurementSeries], route: [RoutePoint], pauses: [DateInterval] = []) {
+    public init(summary: WorkoutSummary, measurements: [MeasurementSeries], route: [RoutePoint],
+                pauses: [DateInterval] = [], laps: [DateInterval] = [], swim: SwimDetails? = nil) {
         self.summary = summary
         self.measurements = measurements
         self.route = route
         self.pauses = pauses
+        self.laps = laps
+        self.swim = swim
     }
 
     public func has(_ part: MergePart) -> Bool {
@@ -232,8 +237,10 @@ public enum MergePlanner {
             activeEnergyKilocalories: totals.activeEnergyKilocalories,
             // The climb belongs with the route it was measured on.
             elevationGainMeters: routeRecord.flatMap { data[$0.id]?.summary.elevationGainMeters } ?? totals.elevationGainMeters,
-            // Pauses are part of the times.
+            // Pauses, laps and pool lengths are part of the times.
             pauses: data[totalsRecord.id]?.pauses ?? [],
+            laps: data[totalsRecord.id]?.laps ?? [],
+            swim: data[totalsRecord.id]?.swim,
             measurements: measurements,
             route: route.count > 1 ? route : [],
             syncIdentifier: request.syncIdentifier,

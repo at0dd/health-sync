@@ -24,12 +24,31 @@ struct AutoSyncSettingsView: View {
             if autoSync.isOn {
                 Section {
                     DatePicker("Activities From", selection: $autoSync.since, in: ...Date.now, displayedComponents: .date)
+                    NavigationLink {
+                        AutoSyncSportsView(
+                            title: "Sports", skipped: $autoSync.skippedSports,
+                            footer: "Sports that are off are left alone; you can still import them from Transfers. Turning one back on also brings in its recent activities, back to the Activities From date."
+                        )
+                    } label: {
+                        LabeledContent("Sports", value: AutoSyncSportsView.summary(skipped: autoSync.skippedSports))
+                    }
                 } footer: {
                     Text("Earlier activities are left alone. To bring them in, use Import from Garmin in Transfers.")
                 }
 
                 Section {
                     Toggle("Upload to Strava", isOn: $autoSync.uploadToStrava)
+                    if autoSync.uploadToStrava {
+                        NavigationLink {
+                            AutoSyncSportsView(
+                                title: "Sports to Upload", skipped: $autoSync.skippedUploads, unavailable: autoSync.skippedSports,
+                                footer: "An upload follows the save to Apple Health, so a sport that's off under Sports isn't uploaded either. Turning one on applies to new activities; use Upload to Strava in Transfers for those already saved."
+                            )
+                        } label: {
+                            LabeledContent("Sports to Upload",
+                                           value: AutoSyncSportsView.summary(skipped: autoSync.skippedUploads, unavailable: autoSync.skippedSports))
+                        }
+                    }
                     Toggle("Import Strava-Only Activities", isOn: $autoSync.importStravaOnly)
                 } header: {
                     Text("Strava")

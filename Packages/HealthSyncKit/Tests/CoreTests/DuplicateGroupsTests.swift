@@ -90,7 +90,7 @@ import Testing
         #expect(ActivityKind(garminTypeKey: "ultra_run") == .running)
         #expect(ActivityKind(garminTypeKey: "yoga") == .yoga)
         #expect(ActivityKind(garminTypeKey: "hiit") == .hiit)
-        #expect(ActivityKind(garminTypeKey: "pilates") == .other)
+        #expect(ActivityKind(garminTypeKey: "snow_shoe_ws") == .other)
         #expect(ActivityKind(garminTypeKey: "stand_up_paddleboarding") == .paddling)
         #expect(ActivityKind(garminTypeKey: "kayaking_v2") == .paddling)
         #expect(ActivityKind(garminTypeKey: "indoor_rowing") == .rowing)
@@ -105,7 +105,34 @@ import Testing
         #expect(garmin(9, 0, 30, type: "road_biking").typeName == "Road Cycling")
         #expect(garmin(9, 0, 30, type: "trail_running").isImportable)
         // Saving a type HealthSync doesn't know would lose what it was.
-        #expect(!garmin(9, 0, 30, type: "pilates").isImportable)
+        #expect(!garmin(9, 0, 30, type: "snow_shoe_ws").isImportable)
+    }
+
+    @Test func newerSportsMatchAcrossServices() {
+        let expected: [(ActivityKind, garmin: [String], strava: [String])] = [
+            (.elliptical, ["elliptical"], ["Elliptical"]),
+            (.stairClimbing, ["stair_climbing", "floor_climbing"], ["StairStepper"]),
+            (.pilates, ["pilates"], ["Pilates"]),
+            (.crossCountrySkiing, ["cross_country_skiing_ws", "skate_skiing_ws"], ["NordicSki"]),
+            (.downhillSkiing, ["resort_skiing", "backcountry_skiing"], ["AlpineSki", "BackcountrySki"]),
+            (.snowboarding, ["resort_snowboarding", "backcountry_snowboarding"], ["Snowboard"]),
+            (.tennis, ["tennis", "tennis_v2"], ["Tennis"]),
+            (.pickleball, ["pickleball"], ["Pickleball"]),
+            (.golf, ["golf"], ["Golf"]),
+            (.climbing, ["rock_climbing", "indoor_climbing", "bouldering"], ["RockClimbing"]),
+            (.soccer, ["soccer"], ["Soccer"]),
+        ]
+        for (kind, garmin, strava) in expected {
+            for key in garmin { #expect(ActivityKind(garminTypeKey: key) == kind, "\(key)") }
+            for type in strava { #expect(ActivityKind(stravaSportType: type) == kind, "\(type)") }
+        }
+        // Names that contain another sport's, and Garmin's combined type, which could be either.
+        for key in ["table_tennis", "platform_tennis", "disc_golf", "waterskiing", "resort_skiing_snowboarding_ws", "backcountry_skiing_snowboarding_ws"] {
+            #expect(ActivityKind(garminTypeKey: key) == .other, "\(key)")
+        }
+        #expect(garmin(9, 0, 30, type: "tennis_v2").typeName == "Tennis")
+        #expect(garmin(9, 0, 30, type: "elliptical").isIndoor && !garmin(9, 0, 30, type: "rock_climbing").isIndoor)
+        #expect(garmin(9, 0, 30, type: "indoor_climbing").isIndoor)
     }
 
     @Test func everyKindHasItsOwnIcon() {

@@ -14,11 +14,19 @@ public struct AutoSyncPlan: Sendable, Hashable {
         public var uploadToStrava: Bool
         /// Import activities that are only on Strava, such as from Zwift.
         public var importStravaOnly: Bool
+        /// Activity types to leave alone. What's left out is kept, rather than what's chosen, so types HealthSync
+        /// learns later are included.
+        public var skippedSports: Set<ActivityKind>
+        /// Activity types to save to Apple Health but not upload.
+        public var skippedUploads: Set<ActivityKind>
 
-        public init(since: Date, uploadToStrava: Bool = true, importStravaOnly: Bool = false) {
+        public init(since: Date, uploadToStrava: Bool = true, importStravaOnly: Bool = false,
+                    skippedSports: Set<ActivityKind> = [], skippedUploads: Set<ActivityKind> = []) {
             self.since = since
             self.uploadToStrava = uploadToStrava
             self.importStravaOnly = importStravaOnly
+            self.skippedSports = skippedSports
+            self.skippedUploads = skippedUploads
         }
     }
 
@@ -39,18 +47,21 @@ public struct AutoSyncPlan: Sendable, Hashable {
     /// - Parameter failed: queue item IDs that failed earlier. They aren't tried again by themselves, so one
     ///   broken activity doesn't fail on every run; the user can retry it from the history.
     public init(garmin: ImportPreview?, strava: StravaImportPreview?, options: Options, failed: Set<String> = []) {
-        func isNew(_ start: Date, _ id: String) -> Bool { start >= options.since && !failed.contains(id) }
+        func isNew(_ start: Date, _ kind: ActivityKind, _ id: String) -> Bool {
+            start >= options.since && !options.skippedSports.contains(kind) && !failed.contains(id)
+        }
         if let garmin {
-            imports = garmin.new.filter { isNew($0.start, ImportQueue.Item(action: .importGarmin($0)).id) }
+            imports = garmin.new.filter { isNew($0.start, $0.kind, ImportQueue.Item(action: .importGarmin($0)).id) }
             if options.uploadToStrava {
                 uploads = garmin.toUpload(from: imports).filter {
-                    !failed.contains(ImportQueue.Item(action: .uploadStrava(UploadRequest(garmin: $0))).id)
+                    !options.skippedUploads.contains($0.kind)
+                        && !failed.contains(ImportQueue.Item(action: .uploadStrava(UploadRequest(garmin: $0))).id)
                 }
             }
-            needsReview = garmin.duplicates.filter { $0.activity.start >= options.since }
+            needsReview = garmin.duplicates.filter { $0.activity.start >= options.since && !options.skippedSports.contains($0.activity.kind) }
         }
         if let strava, options.importStravaOnly {
-            stravaImports = strava.new.filter { isNew($0.start, ImportQueue.Item(action: .importStrava($0)).id) }
+            stravaImports = strava.new.filter { isNew($0.start, $0.kind, ImportQueue.Item(action: .importStrava($0)).id) }
         }
     }
 

@@ -12,6 +12,17 @@ public enum ActivityKind: String, CaseIterable, Codable, Sendable, Hashable {
     case strength
     case yoga
     case hiit
+    case elliptical
+    case stairClimbing
+    case pilates
+    case crossCountrySkiing
+    case downhillSkiing
+    case snowboarding
+    case tennis
+    case pickleball
+    case golf
+    case climbing
+    case soccer
     case other
 
     public var displayName: String {
@@ -26,6 +37,17 @@ public enum ActivityKind: String, CaseIterable, Codable, Sendable, Hashable {
         case .strength: "Strength"
         case .yoga: "Yoga"
         case .hiit: "HIIT"
+        case .elliptical: "Elliptical"
+        case .stairClimbing: "Stair Climbing"
+        case .pilates: "Pilates"
+        case .crossCountrySkiing: "Cross-Country Skiing"
+        case .downhillSkiing: "Downhill Skiing"
+        case .snowboarding: "Snowboarding"
+        case .tennis: "Tennis"
+        case .pickleball: "Pickleball"
+        case .golf: "Golf"
+        case .climbing: "Climbing"
+        case .soccer: "Soccer"
         case .other: "Other"
         }
     }
@@ -33,6 +55,11 @@ public enum ActivityKind: String, CaseIterable, Codable, Sendable, Hashable {
     /// Whether HealthSync can save this type to Apple Health. Other can't be: the Workout would lose its
     /// real type (docs/design.md › Activity types).
     public var isImportable: Bool { self != .other }
+
+    /// Done indoors unless a Service says otherwise.
+    var isUsuallyIndoor: Bool {
+        [.strength, .yoga, .hiit, .elliptical, .stairClimbing, .pilates].contains(self)
+    }
 
     /// Speed is shown as pace: time per kilometre or mile, or per 100 m or yards for swimming.
     public var showsPace: Bool { countsSteps || self == .swimming }
@@ -59,6 +86,17 @@ public enum ActivityKind: String, CaseIterable, Codable, Sendable, Hashable {
         case .strength: "figure.strengthtraining.traditional"
         case .yoga: "figure.yoga"
         case .hiit: "figure.highintensity.intervaltraining"
+        case .elliptical: "figure.elliptical"
+        case .stairClimbing: "figure.stairs"
+        case .pilates: "figure.pilates"
+        case .crossCountrySkiing: "figure.skiing.crosscountry"
+        case .downhillSkiing: "figure.skiing.downhill"
+        case .snowboarding: "figure.snowboarding"
+        case .tennis: "figure.tennis"
+        case .pickleball: "figure.pickleball"
+        case .golf: "figure.golf"
+        case .climbing: "figure.climbing"
+        case .soccer: "figure.outdoor.soccer"
         case .other: "figure.mixed.cardio"
         }
     }

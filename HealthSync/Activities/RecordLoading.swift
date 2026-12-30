@@ -8,16 +8,21 @@ extension ActivitiesModel {
         switch record {
         case .garmin(let activity):
             let recording = try await garminRecording(for: activity.id)
-            return RecordData(summary: activity.summary, measurements: recording.measurements, route: recording.route)
+            return RecordData(summary: activity.summary, measurements: recording.measurements, route: recording.route,
+                              pauses: recording.pauses, laps: recording.laps, swim: recording.swim)
         case .strava(let activity):
             let recording = try await stravaRecording(for: activity)
             var summary = activity.summary
             summary.activeEnergyKilocalories = recording.activeEnergyKilocalories
-            return RecordData(summary: summary, measurements: recording.measurements, route: recording.route)
+            return RecordData(summary: summary, measurements: recording.measurements, route: recording.route, laps: recording.laps ?? [])
         case .workout(let workout):
             async let measurements = store.measurements(for: workout.id)
             async let route = store.route(for: workout.id)
-            return RecordData(summary: workout, measurements: try await measurements, route: try await route)
+            async let pauses = store.pauses(for: workout.id)
+            async let laps = store.laps(for: workout.id)
+            async let swim = store.swim(for: workout.id)
+            return RecordData(summary: workout, measurements: try await measurements, route: try await route,
+                              pauses: try await pauses, laps: try await laps, swim: try await swim)
         }
     }
 }

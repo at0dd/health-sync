@@ -34,6 +34,25 @@ import Testing
         #expect(plan.actions == [.importGarmin(onStrava), .importGarmin(new), .uploadStrava(UploadRequest(garmin: new))])
     }
 
+    @Test func leavesOutSkippedSports() {
+        let cycling = ride(1, daysAgo: 1), duplicate = ride(2, daysAgo: 2), zwift = stravaRide(3, daysAgo: 3)
+        let yoga = GarminActivity(id: 4, name: "Yoga", typeKey: "yoga", start: now - 4 * day, duration: 3_600)
+        var garmin = ImportPreview(garmin: [cycling, duplicate, yoga], workouts: [copy(of: duplicate, from: connect)])
+        garmin.checkStrava([])
+        let strava = StravaImportPreview(strava: [zwift], workouts: [], garmin: [cycling, duplicate, yoga])
+        func plan(skippedSports: Set<ActivityKind> = [], skippedUploads: Set<ActivityKind> = []) -> AutoSyncPlan {
+            AutoSyncPlan(garmin: garmin, strava: strava, options: .init(since: .distantPast, importStravaOnly: true,
+                                                                        skippedSports: skippedSports, skippedUploads: skippedUploads))
+        }
+        // Every sport by default.
+        let all = plan()
+        #expect(all.imports == [cycling, yoga] && all.uploads == [cycling, yoga] && all.stravaImports == [zwift] && all.needsReview.count == 1)
+        let noCycling = plan(skippedSports: [.cycling])
+        #expect(noCycling.imports == [yoga] && noCycling.uploads == [yoga] && noCycling.stravaImports.isEmpty && noCycling.needsReview.isEmpty)
+        let yogaStaysPrivate = plan(skippedUploads: [.yoga])
+        #expect(yogaStaysPrivate.imports == [cycling, yoga] && yogaStaysPrivate.uploads == [cycling])
+    }
+
     @Test func uploadsNothingWhenTurnedOffOrStravaWasntChecked() {
         let new = ride(3, daysAgo: 1)
         var checked = ImportPreview(garmin: [new], workouts: [])

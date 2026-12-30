@@ -8,13 +8,18 @@ public struct FITActivity: Sendable, Hashable {
     public var route: [RoutePoint]
     /// When the timer was stopped and started again, by hand or by auto-pause.
     public var pauses: [DateInterval]
+    public var laps: [DateInterval]
+    public var swim: SwimDetails?
     /// When the timer stopped for good.
     public var stopped: Date?
 
-    public init(measurements: [MeasurementSeries], route: [RoutePoint], pauses: [DateInterval] = [], stopped: Date? = nil) {
+    public init(measurements: [MeasurementSeries], route: [RoutePoint], pauses: [DateInterval] = [],
+                laps: [DateInterval] = [], swim: SwimDetails? = nil, stopped: Date? = nil) {
         self.measurements = measurements
         self.route = route
         self.pauses = pauses
+        self.laps = laps
+        self.swim = swim
         self.stopped = stopped
     }
 
@@ -77,11 +82,27 @@ public struct FITActivity: Sendable, Hashable {
             default: return nil
             }
         }
+        laps = listener.fitMessages.lapMesgs.compactMap { lap in
+            guard let start = lap.getStartTime()?.date, let duration = lap.getTotalElapsedTime(), duration > 0 else { return nil }
+            return DateInterval(start: start, duration: duration)
+        }
+        if sport == .swimming, let session = listener.fitMessages.sessionMesgs.first {
+            let lengths = listener.fitMessages.lengthMesgs.compactMap { length -> SwimDetails.Length? in
+                // Idle lengths are rests.
+                guard length.getLengthType() == .active, let start = length.getStartTime()?.date,
+                      let duration = length.getTotalElapsedTime() ?? length.getTotalTimerTime(), duration > 0 else { return nil }
+                return SwimDetails.Length(times: DateInterval(start: start, duration: duration),
+                                          strokes: length.getTotalStrokes().map(Int.init),
+                                          stroke: length.getSwimStroke().flatMap(SwimDetails.Stroke.init(fit:)))
+            }
+            // For swimming, FIT's cycles are strokes.
+            swim = SwimDetails(poolLengthMeters: session.getPoolLength(), lengths: lengths, strokes: session.getTotalCycles().map(Int.init))
+        }
         (pauses, stopped) = Pauses.intervals(from: timerEvents)
     }
 
     /// Writes a FIT activity file: file ID, a timer start event, one record per second with every
-    /// Measurement, position and running distance, then a stop event, one lap, one session and the
+    /// Measurement, position and running distance, then a stop event, a swim's lengths, the laps, one session and the
     /// activity. Strava reads it like a bike computer's file (docs/design.md › Strava › Uploads); it's
     /// also how generated test and sample data are made.
     /// - Parameter distanceMeters: the total to scale the running distance to, e.g. Apple Health's.
@@ -129,7 +150,8 @@ public struct FITActivity: Sendable, Hashable {
         let pauses = Pauses.clipped(self.pauses, from: first, to: last)
         let timerTime = elapsed - pauses.reduce(0) { $0 + $1.duration }
         let totalDistance = distanceMeters ?? distances.last?.meters
-        let (fitSport, subSport) = Self.fitSport(for: sport, isIndoor: isIndoor)
+        let (fitSport, subSport) = Self.fitSport(for: sport, isIndoor: isIndoor || self.swim?.poolLengthMeters != nil)
+        let swim = sport == .swimming ? self.swim?.clipped(from: first, to: last) : nil
 
         let fileID = FileIdMesg()
         try fileID.setType(.activity)
@@ -146,16 +168,47 @@ public struct FITActivity: Sendable, Hashable {
             return event
         }
 
-        let lap = LapMesg()
-        try lap.setMessageIndex(0)
-        try lap.setTimestamp(DateTime(date: last))
-        try lap.setStartTime(DateTime(date: first))
-        try lap.setTotalElapsedTime(elapsed)
-        try lap.setTotalTimerTime(timerTime)
-        try lap.setSport(fitSport)
-        try lap.setSubSport(subSport)
-        if let totalDistance { try lap.setTotalDistance(totalDistance) }
-        if let activeEnergyKilocalories { try lap.setTotalCalories(UInt16(clamping: Int(activeEnergyKilocalories.rounded()))) }
+        // A file needs at least one lap.
+        let known = Laps.clipped(self.laps, from: first, to: last)
+        let laps = known.isEmpty ? [DateInterval(start: first, end: last)] : known
+        func covered(by date: Date) -> Double { distances.last { $0.date <= date }?.meters ?? 0 }
+        let lapMessages = try laps.enumerated().map { index, times in
+            let lap = LapMesg()
+            try lap.setMessageIndex(MessageIndex(index))
+            try lap.setTimestamp(DateTime(date: times.end))
+            try lap.setStartTime(DateTime(date: times.start))
+            try lap.setTotalElapsedTime(times.duration)
+            try lap.setTotalTimerTime(times.duration - Pauses.clipped(pauses, from: times.start, to: times.end).reduce(0) { $0 + $1.duration })
+            try lap.setSport(fitSport)
+            try lap.setSubSport(subSport)
+            if known.isEmpty {
+                if let totalDistance { try lap.setTotalDistance(totalDistance) }
+                if let activeEnergyKilocalories { try lap.setTotalCalories(UInt16(clamping: Int(activeEnergyKilocalories.rounded()))) }
+                if let elevationGainMeters { try lap.setTotalAscent(UInt16(clamping: Int(elevationGainMeters.rounded()))) }
+            } else if !distances.isEmpty {
+                try lap.setTotalDistance(covered(by: times.end) - covered(by: times.start))
+            }
+            if let swim, !swim.lengths.isEmpty {
+                let during = swim.lengths.indices.filter { swim.lengths[$0].times.start >= times.start && swim.lengths[$0].times.start < times.end }
+                if let firstLength = during.first { try lap.setFirstLengthIndex(UInt16(clamping: firstLength)) }
+                try lap.setNumLengths(UInt16(clamping: during.count))
+                try lap.setNumActiveLengths(UInt16(clamping: during.count))
+            }
+            return lap
+        }
+
+        let lengthMessages = try (swim?.lengths ?? []).enumerated().map { index, length in
+            let message = LengthMesg()
+            try message.setMessageIndex(MessageIndex(index))
+            try message.setTimestamp(DateTime(date: length.times.end))
+            try message.setStartTime(DateTime(date: length.times.start))
+            try message.setTotalElapsedTime(length.times.duration)
+            try message.setTotalTimerTime(length.times.duration)
+            try message.setLengthType(.active)
+            if let strokes = length.strokes { try message.setTotalStrokes(UInt16(clamping: strokes)) }
+            if let stroke = length.stroke { try message.setSwimStroke(stroke.fit) }
+            return message
+        }
 
         let session = SessionMesg()
         try session.setMessageIndex(0)
@@ -166,13 +219,24 @@ public struct FITActivity: Sendable, Hashable {
         try session.setSport(fitSport)
         try session.setSubSport(subSport)
         try session.setFirstLapIndex(0)
-        try session.setNumLaps(1)
+        try session.setNumLaps(UInt16(clamping: laps.count))
         if let totalDistance { try session.setTotalDistance(totalDistance) }
         if let activeEnergyKilocalories { try session.setTotalCalories(UInt16(clamping: Int(activeEnergyKilocalories.rounded()))) }
 
         if let elevationGainMeters {
-            try lap.setTotalAscent(UInt16(clamping: Int(elevationGainMeters.rounded())))
             try session.setTotalAscent(UInt16(clamping: Int(elevationGainMeters.rounded())))
+        }
+
+        if let swim {
+            if let pool = swim.poolLengthMeters {
+                try session.setPoolLength(pool)
+                try session.setPoolLengthUnit(SwimDetails.poolSize(meters: pool).isYards ? .statute : .metric)
+            }
+            if !swim.lengths.isEmpty {
+                try session.setNumLengths(UInt16(clamping: swim.lengths.count))
+                try session.setNumActiveLengths(UInt16(clamping: swim.lengths.count))
+            }
+            if let strokes = swim.strokes { try session.setTotalCycles(UInt32(clamping: strokes)) }
         }
 
         let activity = ActivityMesg()
@@ -197,7 +261,8 @@ public struct FITActivity: Sendable, Hashable {
         }
         for (_, event) in timerEvents { encoder.write(mesg: event) }
         encoder.write(mesg: try event(.stopAll, at: last))
-        encoder.write(mesg: lap)
+        encoder.write(mesgs: lengthMessages)
+        encoder.write(mesgs: lapMessages)
         encoder.write(mesg: session)
         encoder.write(mesg: activity)
         return encoder.close()
@@ -216,6 +281,17 @@ public struct FITActivity: Sendable, Hashable {
         case .strength: (.training, .strengthTraining)
         case .yoga: (.training, .yoga)
         case .hiit: (.hiit, .hiit)
+        case .elliptical: (.fitnessEquipment, .elliptical)
+        case .stairClimbing: (.fitnessEquipment, .stairClimbing)
+        case .pilates: (.training, .pilates)
+        case .crossCountrySkiing: (.crossCountrySkiing, .generic)
+        case .downhillSkiing: (.alpineSkiing, .resort)
+        case .snowboarding: (.snowboarding, .generic)
+        case .tennis: (.tennis, .generic)
+        case .pickleball: (.racket, .pickleball)
+        case .golf: (.golf, .generic)
+        case .climbing: (.rockClimbing, isIndoor ? .indoorClimbing : .generic)
+        case .soccer: (.soccer, .generic)
         case .other: (.generic, .generic)
         }
     }
@@ -267,5 +343,30 @@ public struct FITActivity: Sendable, Hashable {
                 listener.fitMessages.lapMesgs.count, listener.fitMessages.recordMesgs.last?.getDistance(),
                 session?.getSport()?.rawValue, session?.getSubSport()?.rawValue,
                 session?.getTotalTimerTime(), session?.getTotalAscent().map(Int.init))
+    }
+}
+
+extension SwimDetails.Stroke {
+    init?(fit stroke: SwimStroke) {
+        switch stroke {
+        case .freestyle: self = .freestyle
+        case .backstroke: self = .backstroke
+        case .breaststroke: self = .breaststroke
+        case .butterfly: self = .butterfly
+        case .drill: self = .drill
+        case .mixed, .im, .imByRound, .rimo: self = .mixed
+        default: return nil
+        }
+    }
+
+    var fit: SwimStroke {
+        switch self {
+        case .freestyle: .freestyle
+        case .backstroke: .backstroke
+        case .breaststroke: .breaststroke
+        case .butterfly: .butterfly
+        case .drill: .drill
+        case .mixed: .mixed
+        }
     }
 }

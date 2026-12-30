@@ -29,6 +29,10 @@ import Testing
         #expect(sampleTypes(.paddling) == shared.union([HKQuantityType(.paddleSportsSpeed), HKQuantityType(.distancePaddleSports)]))
         #expect(sampleTypes(.yoga) == shared)
         #expect(sampleTypes(.hiit) == shared)
+        #expect(sampleTypes(.crossCountrySkiing) == shared.union([HKQuantityType(.crossCountrySkiingSpeed), HKQuantityType(.distanceCrossCountrySkiing)]))
+        #expect(sampleTypes(.snowboarding) == shared.union([HKQuantityType(.distanceDownhillSnowSports)]))
+        #expect(sampleTypes(.golf) == shared.union([HKQuantityType(.distanceWalkingRunning)]))
+        #expect(sampleTypes(.climbing) == shared)
     }
 
     @Test func pausesRoundTripThroughEvents() {
@@ -40,6 +44,49 @@ import Testing
         let events = HealthKitWorkoutStore.events(for: workout)
         #expect(events.map(\.type) == [.pause, .resume, .pause])
         #expect(HealthKitWorkoutStore.pauses(events: events, end: workout.end) == workout.pauses)
+    }
+
+    @Test func lapsRoundTripThroughEvents() {
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        func workout(_ laps: [DateInterval]) -> NewWorkout {
+            NewWorkout(kind: .running, isIndoor: false, start: start, end: start + 100,
+                       pauses: [DateInterval(start: start + 10, duration: 20)], laps: laps,
+                       measurements: [], route: [], syncIdentifier: "garmin:1")
+        }
+        let laps = [DateInterval(start: start, duration: 50), DateInterval(start: start + 50, duration: 50)]
+        let events = HealthKitWorkoutStore.events(for: workout(laps))
+        #expect(events.map(\.type) == [.lap, .pause, .resume, .lap])
+        #expect(HealthKitWorkoutStore.laps(events: events, from: start, to: start + 100) == laps)
+        // A single lap is the whole Workout, so it says nothing.
+        #expect(workout([DateInterval(start: start, duration: 100)]).laps.isEmpty)
+    }
+
+    @Test func poolSwimsRoundTrip() throws {
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let swim = SwimDetails(poolLengthMeters: 25, lengths: [
+            .init(times: DateInterval(start: start, duration: 30), strokes: 18, stroke: .freestyle),
+            .init(times: DateInterval(start: start + 30, duration: 30), strokes: 21, stroke: .backstroke),
+            .init(times: DateInterval(start: start + 70, duration: 30)),
+        ])
+        let laps = [DateInterval(start: start, duration: 70), DateInterval(start: start + 70, duration: 30)]
+        let workout = NewWorkout(kind: .swimming, isIndoor: true, start: start, end: start + 100, laps: laps, swim: swim,
+                                 measurements: [], route: [], syncIdentifier: "garmin:1")
+        let events = HealthKitWorkoutStore.events(for: workout)
+        let strokes = HealthKitWorkoutStore.samples(for: workout).compactMap { $0 as? HKQuantitySample }
+        #expect(strokes.count == 2)
+        #expect(HealthKitWorkoutStore.swim(events: events, strokes: strokes, poolLengthMeters: 25) == swim)
+        #expect(HealthKitWorkoutStore.laps(events: events, from: start, to: start + 100, isPoolSwim: true) == laps)
+    }
+
+    @Test func openWaterStrokesAreOneTotal() {
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let swim = SwimDetails(poolLengthMeters: nil, strokes: 640)
+        let workout = NewWorkout(kind: .swimming, isIndoor: false, start: start, end: start + 100, swim: swim,
+                                 measurements: [], route: [], syncIdentifier: "garmin:1")
+        let strokes = HealthKitWorkoutStore.samples(for: workout).compactMap { $0 as? HKQuantitySample }
+        #expect(strokes.count == 1)
+        #expect(HealthKitWorkoutStore.swim(events: [], strokes: strokes, poolLengthMeters: nil) == swim)
+        #expect(HealthKitWorkoutStore.writeTypes.contains(HKQuantityType(.swimmingStrokeCount)))
     }
 
     @Test func asksAgainOnlyForNewTypes() throws {

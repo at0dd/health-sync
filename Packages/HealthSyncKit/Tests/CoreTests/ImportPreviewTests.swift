@@ -21,7 +21,7 @@ import Testing
             garmin(1, day: 0),                      // new
             garmin(2, day: 1),                      // Garmin Connect already saved it
             garmin(3, day: 2),                      // HealthSync imported it before
-            garmin(4, day: 3, type: "pilates"),
+            garmin(4, day: 3, type: "surfing"),
             garmin(6, day: 5, type: "trail_running"), // new
             garmin(5, day: 4),                      // queued
         ]
@@ -35,7 +35,7 @@ import Testing
         #expect(preview.duplicates.map(\.id) == [2])
         #expect(preview.duplicates[0].workouts.map(\.source) == [garminConnect])
         #expect(preview.skipped.map(\.id) == [5, 4, 3])
-        #expect(preview.skipped.map(\.reason) == [.alreadyQueued, .typeNotSupported(typeName: "Pilates"), .alreadyImported])
+        #expect(preview.skipped.map(\.reason) == [.alreadyQueued, .typeNotSupported(typeName: "Surfing"), .alreadyImported])
     }
 
     @Test func importedWorkoutMatchesItsGarminActivityByID() {
